@@ -639,25 +639,27 @@ private[tasks] class QueueImpl(
         if (launchers.isEmpty)
           IO.sleep(config.launcherActorHeartBeatInterval)
         else
-          IO.parSequenceN(1)(launchers.map { launcher =>
-            IO(
-              scribe.debug(
-                s"Query counter",
-                launcher,
-                scribe.data(
-                  "explain",
-                  "if the request times out then we assume the launcher is stopped"
-                )
-              )
-            ) *>
-              HeartBeatIO.Counter.sideEffectWhenTimeout(
-                query = ref.get.map(_.counters.get(launcher).getOrElse(0L)),
-                sideEffect = handleLauncherStopped(
+          IO.parSequenceN(1)(
+            launchers.map { launcher =>
+              IO(
+                scribe.debug(
+                  s"Query counter",
                   launcher,
-                  LauncherStopReason.TimedOutByFailureDetector
+                  scribe.data(
+                    "explain",
+                    "if the request times out then we assume the launcher is stopped"
+                  )
                 )
-              )
-          }).void
+              ) *>
+                HeartBeatIO.Counter.sideEffectWhenTimeout(
+                  query = ref.get.map(_.counters.get(launcher).getOrElse(0L)),
+                  sideEffect = handleLauncherStopped(
+                    launcher,
+                    LauncherStopReason.TimedOutByFailureDetector
+                  )
+                )
+            }
+          ).void
       }
 
     def loop: IO[Unit] = round.attempt
