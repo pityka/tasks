@@ -230,6 +230,12 @@ class TasksConfig(load: () => Config) extends ConfigValuesForHostConfiguration {
   private[tasks] val httpRemoteEnabled = raw.getBoolean("tasks.fileservice.remote.http")
   private[tasks] val s3RemoteEnabled = raw.getBoolean("tasks.fileservice.remote.s3")
 
+  private[tasks] val remoteUriRewriteRules: List[(String, String)] =
+    (if (raw.hasPath("tasks.fileservice.remote.uriRewrite"))
+       raw.getConfigList("tasks.fileservice.remote.uriRewrite").asScala.toList
+     else Nil)
+      .map(rule => (rule.getString("from"), rule.getString("to")))
+
   private[tasks] val addShutdownHook = raw.getBoolean("tasks.addShutdownHook")
 
   private[tasks] val otelMaxSeries = raw.getInt("tasks.otel.maxSeries")

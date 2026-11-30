@@ -135,7 +135,7 @@ private[tasks] object SharedFileHelper {
       sf: SharedFile
   )(implicit service: FileServiceComponent): IO[Uri] =
     sf.path match {
-      case RemoteFilePath(path) => IO.pure(path)
+      case path: RemoteFilePath => IO.pure(service.remote.uri(path))
       case path: ManagedFilePath =>
         service.storage.uri(path)
 

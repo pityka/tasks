@@ -47,12 +47,28 @@ private[tasks] object FileStorage {
   }
 }
 
+private[tasks] final case class RemoteUriRewrite(rules: List[(String, String)]) {
+  private val sorted = rules.sortBy { case (from, _) => -from.length }
+  def apply(original: Uri): Uri =
+    sorted.find { case (from, _) => original.uri.startsWith(from) } match {
+      case None             => original
+      case Some((from, to)) => Uri(to + original.uri.drop(from.length))
+    }
+}
+
 private[tasks] class RemoteFileStorage(implicit
     streamHelper: StreamHelper,
     config: TasksConfig
 ) {
 
-  def uri(mp: RemoteFilePath): Uri = mp.uri
+  private val rewrite = RemoteUriRewrite(config.remoteUriRewriteRules)
+
+  private def resolve(mp: RemoteFilePath): Uri = rewrite(mp.uri)
+
+  private def schemeChanged(mp: RemoteFilePath): Boolean =
+    resolve(mp).scheme != mp.uri.scheme
+
+  def uri(mp: RemoteFilePath): Uri = resolve(mp)
 
   def stream(
       path: RemoteFilePath,
@@ -60,10 +76,11 @@ private[tasks] class RemoteFileStorage(implicit
   ): Stream[IO, Byte] =
     streamHelper.createStream(uri(path), fromOffset)
 
-  def getSizeAndHash(path: RemoteFilePath): IO[(Long, Int)] =
-    path.uri.scheme match {
+  def getSizeAndHash(path: RemoteFilePath): IO[(Long, Int)] = {
+    val resolved = resolve(path)
+    resolved.scheme match {
       case "file" => {
-        val file = new File(path.uri.path)
+        val file = new File(resolved.path)
         FileStorage
           .getContentHash(
             fs2.io.file
@@ -79,7 +96,7 @@ private[tasks] class RemoteFileStorage(implicit
       }
       case "s3" | "http" | "https" =>
         streamHelper
-          .getContentLengthAndETag(uri(path))
+          .getContentLengthAndETag(resolved)
           .map { case (size, etag) =>
             (
               size.getOrElse(
@@ -89,21 +106,23 @@ private[tasks] class RemoteFileStorage(implicit
             )
           }
     }
+  }
 
   def contains(path: RemoteFilePath, size: Long, hash: Int): IO[Boolean] =
     tasks.util.retryIO(s"lookup remote file $path")(
       getSizeAndHash(path)
         .map { case (size1, hash1) =>
-          size < 0 || (size1 === size && (config.skipContentHashVerificationAfterCache || hash === hash1))
+          size < 0 || (size1 === size && (schemeChanged(path) || config.skipContentHashVerificationAfterCache || hash === hash1))
         },
       4
     )(scribe.Logger[RemoteFileStorage])
 
   def exportFile(path: RemoteFilePath): Resource[IO, File] = {
-    val localFile = path.uri.scheme == "file" && new File(
-      path.uri.path.toString
+    val resolved = resolve(path)
+    val localFile = resolved.scheme == "file" && new File(
+      resolved.path.toString
     ).canRead
-    if (localFile) Resource.pure(new File(path.uri.path.toString))
+    if (localFile) Resource.pure(new File(resolved.path.toString))
     else {
       Resource.make({
         val file = TempFile.createTempFile("")
