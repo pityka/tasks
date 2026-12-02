@@ -55,7 +55,9 @@ private[tasks] class EncryptedManagedFileStorage(
       )
     )
 
-  def destroyKey() = key.destroy()
+  def destroyKey(): Unit =
+    try key.destroy()
+    catch { case _: javax.security.auth.DestroyFailedException => () }
 
   def sharedFolder(prefix: Seq[String]): IO[Option[File]] = IO.pure(None)
 

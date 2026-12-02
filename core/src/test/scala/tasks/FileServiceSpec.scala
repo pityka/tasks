@@ -174,6 +174,16 @@ class FileServiceSpec
 
       readBinaryFile(path.getCanonicalPath).toVector should equal(data.toVector)
     }
+    it("destroyKey does not throw - encrypted") {
+      val folder = tempFolder()
+
+      val fs = new EncryptedManagedFileStorage(
+        new FolderFileStorage(folder),
+        "00".repeat(32)
+      )
+
+      noException should be thrownBy fs.destroyKey()
+    }
     it("add new file") {
       val data = Array[Byte](0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7)
       val input = TempFile.createTempFile(".in")
