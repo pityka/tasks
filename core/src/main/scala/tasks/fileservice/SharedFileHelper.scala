@@ -105,7 +105,8 @@ private[tasks] object SharedFileHelper {
       config: TasksConfig
   ): Resource[IO, File] = getPathToFileNonCachedFile(sf, keepLocalCache = false)
 
-  def getPathToFileNonCachedFile(sf: SharedFile, keepLocalCache: Boolean)(implicit
+  def getPathToFileNonCachedFile(sf: SharedFile, keepLocalCache: Boolean)(
+      implicit
       service: FileServiceComponent,
       config: TasksConfig
   ): Resource[IO, File] = {
@@ -115,7 +116,12 @@ private[tasks] object SharedFileHelper {
         service.storage.exportFile(p)
 
     }
-    LocalFileCache.wrap(sf, keepLocalCache, download)
+    LocalFileCache.wrap(
+      sf,
+      keepLocalCache,
+      download,
+      service.localCacheEncryptionKey
+    )
   }
 
   def isAccessible(sf: SharedFile, verifyContent: Boolean)(implicit

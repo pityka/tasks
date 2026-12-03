@@ -66,7 +66,7 @@ class CacheErrorPropagationTest extends AnyFunSuite with Matchers {
 
   private def makeCache(storage: ManagedFileStorage): SharedFileCache = {
     implicit val fsc: FileServiceComponent =
-      FileServiceComponent(storage, new RemoteFileStorage)
+      FileServiceComponent(storage, new RemoteFileStorage, None)
     new SharedFileCache
   }
 

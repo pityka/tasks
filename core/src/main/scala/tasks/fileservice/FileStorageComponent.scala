@@ -29,5 +29,6 @@ package tasks.fileservice
 
 private[tasks] case class FileServiceComponent(
     storage: ManagedFileStorage,
-    remote: RemoteFileStorage
+    remote: RemoteFileStorage,
+    localCacheEncryptionKey: Option[String]
 )

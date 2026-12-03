@@ -65,6 +65,7 @@ private[tasks] object Launcher {
       refreshInterval: FiniteDuration,
       remoteStorage: RemoteFileStorage,
       managedStorage: ManagedFileStorage,
+      localCacheEncryptionKey: Option[String],
       cache: TaskResultCache,
       messenger: Messenger,
       address: LauncherName,
@@ -90,6 +91,7 @@ private[tasks] object Launcher {
         nodeLocalCache = nodeLocalCache,
         remoteStorage = remoteStorage,
         managedStorage = managedStorage,
+        localCacheEncryptionKey = localCacheEncryptionKey,
         node = node,
         shutdown = shutdown,
         exitCode = exitCode,
@@ -227,7 +229,6 @@ private[tasks] object Launcher {
       resourceAllocated: ResourceAllocated
   )
 
-
   /** Per-launcher mutable state.
     *
     * @param lastTaskFinished
@@ -273,6 +274,7 @@ private[tasks] object Launcher {
       nodeLocalCache: NodeLocalCache.State,
       remoteStorage: RemoteFileStorage,
       managedStorage: ManagedFileStorage,
+      localCacheEncryptionKey: Option[String],
       node: Option[Node],
       shutdown: Option[tasks.elastic.ShutdownSelfNode],
       exitCode: Option[Deferred[IO, ExitCode]],
@@ -330,7 +332,8 @@ private[tasks] object Launcher {
             queue = queue,
             fileServiceComponent = FileServiceComponent(
               managedStorage,
-              remoteStorage
+              remoteStorage,
+              localCacheEncryptionKey
             ),
             cache = cache,
             nodeLocalCache = nodeLocalCache,

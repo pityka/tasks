@@ -177,6 +177,15 @@ lazy val core = project
   .settings(
     mimaBinaryIssueFilters ++= Seq(
       ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.fileservice.FileServiceComponent.this"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.fileservice.FileServiceComponent.copy"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.fileservice.FileServiceComponent.apply"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
         "tasks.util.message.MessageData#AskForWork.this"
       ),
       ProblemFilters.exclude[DirectMissingMethodProblem](

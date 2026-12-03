@@ -96,10 +96,14 @@ final class ExtendedTaskSystemComponents private[tasks] (
   override def withChildPrefix(name: String): ExtendedTaskSystemComponents =
     copyWithFilePrefix(this.filePrefix.append(name))
 
-  override def withChildPrefix(names: Seq[String]): ExtendedTaskSystemComponents =
+  override def withChildPrefix(
+      names: Seq[String]
+  ): ExtendedTaskSystemComponents =
     copyWithFilePrefix(this.filePrefix.append(names))
 
-  override def replaceFilePrefix(names: Seq[String]): ExtendedTaskSystemComponents =
+  override def replaceFilePrefix(
+      names: Seq[String]
+  ): ExtendedTaskSystemComponents =
     copyWithFilePrefix(FileServicePrefix(names.toVector))
 
   override def withFilePrefix[B](
@@ -322,7 +326,7 @@ object ExtendedTaskSystemComponents {
               }
           }
 
-          val managedFileStorage = {
+          def managedFileStorage(effectiveKey: Option[String]) = {
             val fileStore: Resource[IO, ManagedFileStorage] =
               if (
                 (config.storageURI.toString == "" || config.connectToProxyFileServiceOnMain) && !hostConfig.isQueue && hostConfig
@@ -416,20 +420,18 @@ object ExtendedTaskSystemComponents {
 
             fileStore
               .flatMap { fs =>
-                storageEncryptionKey.flatMap { resolvedKey =>
-                  resolvedKey.orElse(config.storageEncryptionKey) match {
-                    case Some(keyHex) =>
-                      Resource.make(
-                        IO(
-                          new EncryptedManagedFileStorage(
-                            fs,
-                            keyHex
-                          )
+                (effectiveKey, config.encryptMainStorage) match {
+                  case (Some(keyHex), true) =>
+                    Resource.make(
+                      IO(
+                        new EncryptedManagedFileStorage(
+                          fs,
+                          keyHex
                         )
-                      )(e => IO(e.destroyKey()))
-                    case None =>
-                      Resource.pure[IO, ManagedFileStorage](fs)
-                  }
+                      )
+                    )(e => IO(e.destroyKey()))
+                  case _ =>
+                    Resource.pure[IO, ManagedFileStorage](fs)
                 }
               }
               .flatMap { fileStore =>
@@ -447,16 +449,34 @@ object ExtendedTaskSystemComponents {
 
           }
 
-          val fileServiceComponent = managedFileStorage
-            .flatMap(managedFileStorage =>
-              remoteFileStorage.map { remoteFileStorage =>
-                scribe.info("File store: " + managedFileStorage) // wrap this
-                FileServiceComponent(
-                  managedFileStorage,
-                  remoteFileStorage
+          val effectiveEncryptionKey: Resource[IO, Option[String]] =
+            storageEncryptionKey.map(_.orElse(config.storageEncryptionKey))
+
+          val fileServiceComponent =
+            effectiveEncryptionKey.flatMap { effectiveKey =>
+              Resource
+                .eval(
+                  if (config.encryptLocalFileCache && effectiveKey.isEmpty)
+                    IO.raiseError(
+                      new RuntimeException(
+                        "tasks.fileservice.encryptLocalFileCache is enabled but no storage encryption key is available. Provide a key via the factory resource or tasks.fileservice.encryptionKey."
+                      )
+                    )
+                  else IO.unit
                 )
-              }
-            )
+                .flatMap { _ =>
+                  managedFileStorage(effectiveKey).flatMap { mfs =>
+                    remoteFileStorage.map { remoteFileStorage =>
+                      scribe.info("File store: " + mfs)
+                      FileServiceComponent(
+                        mfs,
+                        remoteFileStorage,
+                        if (config.encryptLocalFileCache) effectiveKey else None
+                      )
+                    }
+                  }
+                }
+            }
 
           def cache(fs: FileServiceComponent) = Resource.eval(IO {
             val cache: Cache =
@@ -831,6 +851,7 @@ object ExtendedTaskSystemComponents {
                   refreshInterval = refreshInterval,
                   remoteStorage = fs.remote,
                   managedStorage = fs.storage,
+                  localCacheEncryptionKey = fs.localCacheEncryptionKey,
                   cache = cache,
                   messenger = messenger,
                   address = launcherName,

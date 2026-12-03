@@ -19,7 +19,8 @@ private[tasks] class CountingManagedFileStorage(data: Array[Byte])
   val downloadCount = new AtomicInteger(0)
 
   def uri(mp: ManagedFilePath): IO[tasks.util.Uri] = ???
-  def stream(path: ManagedFilePath, fromOffset: Long): fs2.Stream[IO, Byte] = ???
+  def stream(path: ManagedFilePath, fromOffset: Long): fs2.Stream[IO, Byte] =
+    ???
   def contains(path: ManagedFilePath, size: Long, hash: Int): IO[Boolean] = ???
   def contains(
       path: ManagedFilePath,
@@ -29,7 +30,11 @@ private[tasks] class CountingManagedFileStorage(data: Array[Byte])
       path: ProposedManagedFilePath
   ): fs2.Pipe[IO, Byte, (Long, Int, ManagedFilePath)] = ???
   def sharedFolder(prefix: Seq[String]): IO[Option[File]] = IO.pure(None)
-  def delete(path: ManagedFilePath, expectedSize: Long, expectedHash: Int): IO[Boolean] =
+  def delete(
+      path: ManagedFilePath,
+      expectedSize: Long,
+      expectedHash: Int
+  ): IO[Boolean] =
     IO.pure(false)
 
   def exportFile(path: ManagedFilePath): Resource[IO, File] =
@@ -70,8 +75,14 @@ class LocalFileCacheTest extends AnyFunSuite with Matchers {
 
   def sharedFileFor(data: Array[Byte]): SharedFile = {
     val hash =
-      FileStorage.getContentHash(fs2.Stream.chunk(fs2.Chunk.array(data))).unsafeRunSync()
-    SharedFileHelper.create(data.length.toLong, hash, ManagedFilePath(Vector("proba")))
+      FileStorage
+        .getContentHash(fs2.Stream.chunk(fs2.Chunk.array(data)))
+        .unsafeRunSync()
+    SharedFileHelper.create(
+      data.length.toLong,
+      hash,
+      ManagedFilePath(Vector("proba"))
+    )
   }
 
   def freshCacheRoot(): File = {
@@ -80,7 +91,9 @@ class LocalFileCacheTest extends AnyFunSuite with Matchers {
     f
   }
 
-  test("filePersistent avoids re-download across separate sessions and keeps the file") {
+  test(
+    "filePersistent avoids re-download across separate sessions and keeps the file"
+  ) {
     val data = Array[Byte](1, 2, 3, 4, 5, 6, 7, 8)
     val sf = sharedFileFor(data)
     val cacheRoot = freshCacheRoot()
@@ -88,7 +101,7 @@ class LocalFileCacheTest extends AnyFunSuite with Matchers {
 
     val backend = new CountingManagedFileStorage(data)
     implicit val service: FileServiceComponent =
-      FileServiceComponent(backend, new RemoteFileStorage)
+      FileServiceComponent(backend, new RemoteFileStorage, None)
 
     val firstPath = SharedFileHelper
       .getPathToFileNonCachedFile(sf, keepLocalCache = true)
@@ -96,7 +109,9 @@ class LocalFileCacheTest extends AnyFunSuite with Matchers {
       .unsafeRunSync()
 
     backend.downloadCount.get() should equal(1)
-    readBinaryFile(firstPath.getCanonicalPath).toVector should equal(data.toVector)
+    readBinaryFile(firstPath.getCanonicalPath).toVector should equal(
+      data.toVector
+    )
     firstPath.exists() should be(true)
 
     val secondContent = SharedFileHelper
@@ -109,6 +124,77 @@ class LocalFileCacheTest extends AnyFunSuite with Matchers {
     firstPath.exists() should be(true)
   }
 
+  test(
+    "filePersistent encrypts the cache at rest and decrypts transparently on read"
+  ) {
+    val data = Array[Byte](1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    val sf = sharedFileFor(data)
+    val cacheRoot = freshCacheRoot()
+    implicit val tconfig: TasksConfig = configWithRoot(Some(cacheRoot))
+
+    val key = "00".repeat(32)
+    val backend = new CountingManagedFileStorage(data)
+    implicit val service: FileServiceComponent =
+      FileServiceComponent(backend, new RemoteFileStorage, Some(key))
+
+    val firstContent = SharedFileHelper
+      .getPathToFileNonCachedFile(sf, keepLocalCache = true)
+      .use(f => IO(readBinaryFile(f.getCanonicalPath).toVector))
+      .unsafeRunSync()
+
+    backend.downloadCount.get() should equal(1)
+    firstContent should equal(data.toVector)
+
+    val cachedFiles = cacheRoot.listFiles.toList.filter(_.isFile)
+    cachedFiles.size should equal(1)
+    val onDisk = readBinaryFile(cachedFiles.head.getCanonicalPath)
+    onDisk.toVector should not equal data.toVector
+    onDisk.length should be > data.length
+
+    val secondContent = SharedFileHelper
+      .getPathToFileNonCachedFile(sf, keepLocalCache = true)
+      .use(f => IO(readBinaryFile(f.getCanonicalPath).toVector))
+      .unsafeRunSync()
+
+    backend.downloadCount.get() should equal(1)
+    secondContent should equal(data.toVector)
+  }
+
+  test(
+    "a corrupted encrypted cache entry triggers a fresh download"
+  ) {
+    val data = Array[Byte](4, 2, 4, 2, 4, 2)
+    val sf = sharedFileFor(data)
+    val cacheRoot = freshCacheRoot()
+    implicit val tconfig: TasksConfig = configWithRoot(Some(cacheRoot))
+
+    val key = "00".repeat(32)
+    val backend = new CountingManagedFileStorage(data)
+    implicit val service: FileServiceComponent =
+      FileServiceComponent(backend, new RemoteFileStorage, Some(key))
+
+    SharedFileHelper
+      .getPathToFileNonCachedFile(sf, keepLocalCache = true)
+      .use(f => IO(f.getCanonicalFile))
+      .unsafeRunSync()
+
+    backend.downloadCount.get() should equal(1)
+
+    val cachedFile = cacheRoot.listFiles.toList.filter(_.isFile).head
+    tasks.util.writeBinaryToFile(
+      cachedFile.getAbsolutePath,
+      Array[Byte](0, 0, 0, 0, 0, 0, 0, 0)
+    )
+
+    val repairedContent = SharedFileHelper
+      .getPathToFileNonCachedFile(sf, keepLocalCache = true)
+      .use(f => IO(readBinaryFile(f.getCanonicalPath).toVector))
+      .unsafeRunSync()
+
+    backend.downloadCount.get() should equal(2)
+    repairedContent should equal(data.toVector)
+  }
+
   test("default access still deletes the exported file on release") {
     val data = Array[Byte](9, 9, 9)
     val sf = sharedFileFor(data)
@@ -116,7 +202,7 @@ class LocalFileCacheTest extends AnyFunSuite with Matchers {
 
     val backend = new CountingManagedFileStorage(data)
     implicit val service: FileServiceComponent =
-      FileServiceComponent(backend, new RemoteFileStorage)
+      FileServiceComponent(backend, new RemoteFileStorage, None)
 
     val usedPath = SharedFileHelper
       .getPathToFileNonCachedFile(sf)
@@ -135,7 +221,7 @@ class LocalFileCacheTest extends AnyFunSuite with Matchers {
 
     val backend = new CountingManagedFileStorage(data)
     implicit val service: FileServiceComponent =
-      FileServiceComponent(backend, new RemoteFileStorage)
+      FileServiceComponent(backend, new RemoteFileStorage, None)
 
     val firstPath = SharedFileHelper
       .getPathToFileNonCachedFile(sf, keepLocalCache = true)
@@ -144,7 +230,10 @@ class LocalFileCacheTest extends AnyFunSuite with Matchers {
 
     backend.downloadCount.get() should equal(1)
 
-    tasks.util.writeBinaryToFile(firstPath.getAbsolutePath, Array[Byte](0, 0, 0, 0, 0, 0))
+    tasks.util.writeBinaryToFile(
+      firstPath.getAbsolutePath,
+      Array[Byte](0, 0, 0, 0, 0, 0)
+    )
 
     val repairedContent = SharedFileHelper
       .getPathToFileNonCachedFile(sf, keepLocalCache = true)

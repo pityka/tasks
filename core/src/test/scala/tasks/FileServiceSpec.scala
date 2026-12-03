@@ -90,7 +90,7 @@ class FileServiceSpec
       val fs = new FolderFileStorage(folder)
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val historyContext: HistoryContext = tasks.fileservice.NoHistory
       await(
         SharedFileHelper.createFromStream(
@@ -116,7 +116,7 @@ class FileServiceSpec
       val fs = new FolderFileStorage(folder)
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val historyContext = tasks.fileservice.NoHistory
 
       SharedFileHelper.createFromFile(input, "proba", false).unsafeRunSync()
@@ -145,7 +145,7 @@ class FileServiceSpec
       )
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val historyContext = tasks.fileservice.NoHistory
 
       val t =
@@ -194,7 +194,7 @@ class FileServiceSpec
       val fs = new FolderFileStorage(folder)
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val historyContext = tasks.fileservice.NoHistory
 
       SharedFileHelper.createFromFile(input, "proba", false).unsafeRunSync()
@@ -226,7 +226,7 @@ class FileServiceSpec
           ProxyFileStorage.makeClient(server.baseUri).use { proxiedFs =>
             IO {
               implicit val serviceimpl: FileServiceComponent =
-                FileServiceComponent(proxiedFs, remoteStore)
+                FileServiceComponent(proxiedFs, remoteStore, None)
               implicit val historyContext = tasks.fileservice.NoHistory
 
               SharedFileHelper
@@ -254,7 +254,7 @@ class FileServiceSpec
       val fs = new FolderFileStorage(folder)
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val historyContext = tasks.fileservice.NoHistory
       await(
         SharedFileHelper.createFromStream(
@@ -279,7 +279,7 @@ class FileServiceSpec
       val fs = new FolderFileStorage(folder)
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val historyContext = tasks.fileservice.NoHistory
       await(
         SharedFileHelper.createFromStream(
@@ -304,7 +304,7 @@ class FileServiceSpec
       val fs = new FolderFileStorage(folder)
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val nlc =
         NodeLocalCache.start.unsafeRunSync()(
           cats.effect.unsafe.implicits.global
@@ -343,7 +343,7 @@ class FileServiceSpec
       val fs = new FolderFileStorage(folder)
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val nlc =
         NodeLocalCache.start.unsafeRunSync()(
           cats.effect.unsafe.implicits.global
@@ -388,7 +388,7 @@ class FileServiceSpec
       val fs = new FolderFileStorage(folder)
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val nlc =
         NodeLocalCache.start.unsafeRunSync()(
           cats.effect.unsafe.implicits.global
@@ -434,7 +434,7 @@ class FileServiceSpec
       val fs = new FolderFileStorage(folder)
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
 
       implicit val historyContext = tasks.fileservice.NoHistory
       val t: SharedFile =
@@ -472,7 +472,7 @@ class FileServiceSpec
       // )
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val nlc =
         NodeLocalCache.start.unsafeRunSync()(
           cats.effect.unsafe.implicits.global
@@ -525,7 +525,7 @@ class FileServiceSpec
       writeBinaryToFile(input, data)
       val fs = new FolderFileStorage(folder)
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val nlc =
         NodeLocalCache.start.unsafeRunSync()(
           cats.effect.unsafe.implicits.global
@@ -576,7 +576,7 @@ class FileServiceSpec
       // )
 
       implicit val serviceimpl: FileServiceComponent =
-        FileServiceComponent(fs, remoteStore)
+        FileServiceComponent(fs, remoteStore, None)
       implicit val nlc =
         NodeLocalCache.start.unsafeRunSync()(
           cats.effect.unsafe.implicits.global
