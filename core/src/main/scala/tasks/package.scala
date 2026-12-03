@@ -431,6 +431,28 @@ package object tasks extends MacroCalls {
         org.typelevel.otel4s.metrics.MeterProvider[IO]
       ],
       mainProcessResource: Resource[IO, Unit]
+  )(f: ExtendedTaskSystemComponents => IO[T]): IO[Either[ExitCode, T]] =
+    withTaskSystem(
+      config = config,
+      s3Client = s3Client,
+      elasticSupport = elasticSupport,
+      externalQueueState = externalQueueState,
+      meterProvider = meterProvider,
+      mainProcessResource = mainProcessResource,
+      storageEncryptionKey = Resource.pure[IO, Option[String]](None)
+    )(f)
+
+  def withTaskSystem[T](
+      config: Option[Config],
+      s3Client: Resource[IO, Option[S3Client]],
+      elasticSupport: Resource[IO, Option[elastic.ElasticSupport]],
+      externalQueueState: Resource[IO, Option[Transaction[QueueImpl.State]]],
+      meterProvider: Resource[
+        IO,
+        org.typelevel.otel4s.metrics.MeterProvider[IO]
+      ],
+      mainProcessResource: Resource[IO, Unit],
+      storageEncryptionKey: Resource[IO, Option[String]]
   )(f: ExtendedTaskSystemComponents => IO[T]): IO[Either[ExitCode, T]] = {
 
     val resource = Resource.eval(Deferred[IO, ExitCode]).flatMap { exitCode =>
@@ -441,7 +463,8 @@ package object tasks extends MacroCalls {
         externalQueueState = externalQueueState,
         exitCode = exitCode,
         meterProvider = meterProvider,
-        mainProcessResource = mainProcessResource
+        mainProcessResource = mainProcessResource,
+        storageEncryptionKey = storageEncryptionKey
       ).map(tsc => (tsc, exitCode))
     }
 
@@ -468,6 +491,28 @@ package object tasks extends MacroCalls {
     }
 
   }
+
+  def withTaskSystem[T](
+      config: Config,
+      s3Client: Resource[IO, Option[S3Client]],
+      elasticSupport: Resource[IO, Option[elastic.ElasticSupport]],
+      externalQueueState: Resource[IO, Option[Transaction[QueueImpl.State]]],
+      storageEncryptionKey: Resource[IO, Option[String]]
+  )(
+      f: ExtendedTaskSystemComponents => IO[T]
+  ): IO[Either[ExitCode, T]] =
+    withTaskSystem(
+      config = Some(config),
+      s3Client = s3Client,
+      elasticSupport = elasticSupport,
+      externalQueueState = externalQueueState,
+      meterProvider =
+        Resource.pure[IO, org.typelevel.otel4s.metrics.MeterProvider[IO]](
+          org.typelevel.otel4s.metrics.MeterProvider.noop[IO]
+        ),
+      mainProcessResource = Resource.unit[IO],
+      storageEncryptionKey = storageEncryptionKey
+    )(f)
 
   def defaultTaskSystem
       : Resource[IO, (ExtendedTaskSystemComponents, HostConfiguration)] =
@@ -595,6 +640,30 @@ package object tasks extends MacroCalls {
         org.typelevel.otel4s.metrics.MeterProvider[IO]
       ],
       mainProcessResource: Resource[IO, Unit]
+  ): Resource[IO, (ExtendedTaskSystemComponents, HostConfiguration)] =
+    defaultTaskSystem(
+      config = config,
+      s3Client = s3Client,
+      elasticSupport = elasticSupport,
+      externalQueueState = externalQueueState,
+      exitCode = exitCode,
+      meterProvider = meterProvider,
+      mainProcessResource = mainProcessResource,
+      storageEncryptionKey = Resource.pure[IO, Option[String]](None)
+    )
+
+  def defaultTaskSystem(
+      config: Option[Config],
+      s3Client: Resource[IO, Option[S3Client]],
+      elasticSupport: Resource[IO, Option[elastic.ElasticSupport]],
+      externalQueueState: Resource[IO, Option[Transaction[QueueImpl.State]]],
+      exitCode: Deferred[IO, ExitCode],
+      meterProvider: Resource[
+        IO,
+        org.typelevel.otel4s.metrics.MeterProvider[IO]
+      ],
+      mainProcessResource: Resource[IO, Unit],
+      storageEncryptionKey: Resource[IO, Option[String]]
   ): Resource[IO, (ExtendedTaskSystemComponents, HostConfiguration)] = {
 
     val configuration = () => {
@@ -623,7 +692,8 @@ package object tasks extends MacroCalls {
       config = tconfig,
       exitCode = exitCode,
       meterProviderResource = meterProvider,
-      mainProcessResource = mainProcessResource
+      mainProcessResource = mainProcessResource,
+      storageEncryptionKey = storageEncryptionKey
     )
   }
 

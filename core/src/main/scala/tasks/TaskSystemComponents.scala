@@ -140,6 +140,32 @@ object ExtendedTaskSystemComponents {
       ],
       mainProcessResource: Resource[IO, Unit]
   ): Resource[IO, (ExtendedTaskSystemComponents, HostConfiguration)] =
+    make(
+      hostConfig = hostConfig,
+      elasticSupport = elasticSupport,
+      s3ClientResource = s3ClientResource,
+      externalQueueState = externalQueueState,
+      config = config,
+      exitCode = exitCode,
+      meterProviderResource = meterProviderResource,
+      mainProcessResource = mainProcessResource,
+      storageEncryptionKey = Resource.pure[IO, Option[String]](None)
+    )
+
+  private[tasks] def make(
+      hostConfig: Resource[IO, HostConfiguration],
+      elasticSupport: Resource[IO, Option[ElasticSupport]],
+      s3ClientResource: Resource[IO, Option[tasks.fileservice.s3.S3Client]],
+      externalQueueState: Resource[IO, Option[Transaction[QueueImpl.State]]],
+      config: TasksConfig,
+      exitCode: Deferred[IO, ExitCode],
+      meterProviderResource: Resource[
+        IO,
+        org.typelevel.otel4s.metrics.MeterProvider[IO]
+      ],
+      mainProcessResource: Resource[IO, Unit],
+      storageEncryptionKey: Resource[IO, Option[String]]
+  ): Resource[IO, (ExtendedTaskSystemComponents, HostConfiguration)] =
     hostConfig.flatMap { hostConfig =>
       elasticSupport.attempt
         .map {
@@ -389,19 +415,22 @@ object ExtendedTaskSystemComponents {
               }
 
             fileStore
-              .flatMap {
-                case fs: ManagedFileStorage
-                    if config.storageEncryptionKey.isDefined =>
-                  Resource.make(
-                    IO(
-                      new EncryptedManagedFileStorage(
-                        fs,
-                        config.storageEncryptionKey.get
-                      )
-                    )
-                  )(e => IO(e.destroyKey()))
-                case fs: ManagedFileStorage => Resource.pure(fs)
-
+              .flatMap { fs =>
+                storageEncryptionKey.flatMap { resolvedKey =>
+                  resolvedKey.orElse(config.storageEncryptionKey) match {
+                    case Some(keyHex) =>
+                      Resource.make(
+                        IO(
+                          new EncryptedManagedFileStorage(
+                            fs,
+                            keyHex
+                          )
+                        )
+                      )(e => IO(e.destroyKey()))
+                    case None =>
+                      Resource.pure[IO, ManagedFileStorage](fs)
+                  }
+                }
               }
               .flatMap { fileStore =>
                 fileStore match {

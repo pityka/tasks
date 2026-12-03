@@ -348,6 +348,22 @@ lazy val s3 = project
   )
   .dependsOn(core)
 
+lazy val secretsmanager = project
+  .in(file("secretsmanager"))
+  .settings(commonSettings: _*)
+  .settings(
+    versionCheck := {},
+    versionPolicyCheck := {}
+  )
+  .settings(
+    name := "tasks-secretsmanager",
+    libraryDependencies ++= Seq(
+      "software.amazon.awssdk" % "secretsmanager" % "2.28.0", // scala-steward:off
+      "org.scalatest" %% "scalatest" % "3.2.19" % "test"
+    )
+  )
+  .dependsOn(core)
+
 lazy val postgres = project
   .in(file("postgres"))
   .settings(commonSettings: _*)
@@ -465,6 +481,7 @@ lazy val root = (project in file("."))
     batch,
     ecs,
     s3,
+    secretsmanager,
     dynamo,
     kubernetes,
     kubernetesTest,
@@ -484,6 +501,7 @@ lazy val testables = (project in file("testables"))
     circe,
     sharedJVM,
     s3,
+    secretsmanager,
     dynamo,
     batch,
     ecs
