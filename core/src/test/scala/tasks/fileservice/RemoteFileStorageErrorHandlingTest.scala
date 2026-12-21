@@ -14,7 +14,8 @@ class FailingStreamHelper(implicit config: TasksConfig) extends StreamHelper(
   httpClient = None,
   s3DownloadPartSizeMB = 1,
   s3DownloadParallelism = 64,
-  s3MultipartThreshold = 1024L * 1024 * 10
+  s3MultipartThreshold = 1024L * 1024 * 10,
+  s3DownloadRetries = 0
 ) {
   override def getContentLengthAndETag(uri: Uri): IO[(Option[Long], Option[String])] =
     IO.raiseError(new RuntimeException("Simulated network failure"))
@@ -48,7 +49,8 @@ class RemoteFileStorageErrorHandlingTest extends AnyFunSuite with Matchers {
       httpClient = None,
       s3DownloadPartSizeMB = 1,
       s3DownloadParallelism = 64,
-      s3MultipartThreshold = 1024L * 1024 * 10
+      s3MultipartThreshold = 1024L * 1024 * 10,
+      s3DownloadRetries = 0
     ) {
       override def getContentLengthAndETag(uri: Uri): IO[(Option[Long], Option[String])] =
         IO {

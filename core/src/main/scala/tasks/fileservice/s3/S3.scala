@@ -65,6 +65,16 @@ trait S3Client {
   ): fs2.Stream[IO, Byte] =
     readFileMultipart(bucket, key, partSize, multiPartConcurrency, 0L)
 
+  def readFileMultipart(
+      bucket: String,
+      key: String,
+      partSize: Int,
+      multiPartConcurrency: Int,
+      fromOffset: Long,
+      retries: Int
+  ): fs2.Stream[IO, Byte] =
+    readFileMultipart(bucket, key, partSize, multiPartConcurrency, fromOffset)
+
   def readFile(
       bucket: String,
       key: String,
@@ -76,6 +86,14 @@ trait S3Client {
       key: String
   ): fs2.Stream[IO, Byte] =
     readFile(bucket, key, 0L)
+
+  def readFile(
+      bucket: String,
+      key: String,
+      fromOffset: Long,
+      retries: Int
+  ): fs2.Stream[IO, Byte] =
+    readFile(bucket, key, fromOffset)
 
   def buffer(
       bucket: String,

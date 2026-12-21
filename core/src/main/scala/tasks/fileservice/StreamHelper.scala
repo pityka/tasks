@@ -40,7 +40,8 @@ private[tasks] class StreamHelper(
     httpClient: Option[Client[IO]],
     s3DownloadPartSizeMB: Int,
     s3DownloadParallelism: Int,
-    s3MultipartThreshold: Long
+    s3MultipartThreshold: Long,
+    s3DownloadRetries: Int
 ) {
 
   private val httpClientFollowRedirects: Option[Client[IO]] =
@@ -217,8 +218,8 @@ private[tasks] class StreamHelper(
 
     fs2.Stream.force(length.map { length =>
       if (length > s3MultipartThreshold)
-        s3Client.get.readFileMultipart(bucket = bucket, key = key, partSize = s3DownloadPartSizeMB, multiPartConcurrency = s3DownloadParallelism, fromOffset = fromOffset)
-      else s3Client.get.readFile(bucket, key, fromOffset = fromOffset)
+        s3Client.get.readFileMultipart(bucket = bucket, key = key, partSize = s3DownloadPartSizeMB, multiPartConcurrency = s3DownloadParallelism, fromOffset = fromOffset, retries = s3DownloadRetries)
+      else s3Client.get.readFile(bucket = bucket, key = key, fromOffset = fromOffset, retries = s3DownloadRetries)
     })
   }
 

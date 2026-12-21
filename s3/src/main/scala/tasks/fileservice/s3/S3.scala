@@ -557,19 +557,30 @@ private[tasks] class S3(
       key: String,
       fromOffset: Long
   ): fs2.Stream[IO, Byte] =
+    readFile(bucket, key, fromOffset, 0)
+
+  override def readFile(
+      bucket: String,
+      key: String,
+      fromOffset: Long,
+      retries: Int
+  ): fs2.Stream[IO, Byte] =
     fs2.Stream
       .eval(
-        io {
-          val builder = GetObjectRequest
-            .builder()
-            .bucket(bucket)
-            .key(key)
-          if (fromOffset > 0L) builder.range(s"bytes=$fromOffset-")
-          s3.getObject(
-            builder.build(),
-            AsyncResponseTransformer.toBytes[GetObjectResponse]
-          )
-        }
+        tasks.util.retryIO(s"s3 read $bucket/$key @$fromOffset")(
+          io {
+            val builder = GetObjectRequest
+              .builder()
+              .bucket(bucket)
+              .key(key)
+            if (fromOffset > 0L) builder.range(s"bytes=$fromOffset-")
+            s3.getObject(
+              builder.build(),
+              AsyncResponseTransformer.toBytes[GetObjectResponse]
+            )
+          },
+          retries
+        )(scribe.Logger[S3])
       )
       .flatMap(r =>
         fs2.Stream.chunk(Chunk(ArraySeq.unsafeWrapArray(r.asByteArray): _*))
@@ -610,27 +621,48 @@ private[tasks] class S3(
       partSize: Int,
       multiPartConcurrency: Int,
       fromOffset: Long
+  ): fs2.Stream[IO, Byte] =
+    readFileMultipart(bucket, key, partSize, multiPartConcurrency, fromOffset, 0)
+
+  override def readFileMultipart(
+      bucket: String,
+      key: String,
+      partSize: Int,
+      multiPartConcurrency: Int,
+      fromOffset: Long,
+      retries: Int
   ): fs2.Stream[IO, Byte] = {
     val chunkSizeBytes = partSize.toLong * 1048576L
 
-    def downloadPart(offset: Long): IO[Chunk[Byte]] =
-      io(
-        s3.getObject(
-          GetObjectRequest
-            .builder()
-            .range(
-              s"bytes=$offset-${offset + chunkSizeBytes - 1}"
+    def downloadPart(offset: Long, expectedLength: Long): IO[Chunk[Byte]] =
+      tasks.util.retryIO(s"s3 read part $bucket/$key @$offset")(
+        io(
+          s3.getObject(
+            GetObjectRequest
+              .builder()
+              .range(
+                s"bytes=$offset-${offset + chunkSizeBytes - 1}"
+              )
+              .bucket(bucket)
+              .key(key)
+              .build(),
+            AsyncResponseTransformer.toBytes[GetObjectResponse]
+          )
+        ).flatMap { resp =>
+          IO.interruptible {
+            Chunk.ByteBuffer(resp.asByteBuffer())
+          }
+        }.flatMap { chunk =>
+          if (chunk.size.toLong != expectedLength)
+            IO.raiseError(
+              new RuntimeException(
+                s"S3: part length mismatch for $bucket/$key @$offset. Expected $expectedLength got ${chunk.size}."
+              )
             )
-            .bucket(bucket)
-            .key(key)
-            .build(),
-          AsyncResponseTransformer.toBytes[GetObjectResponse]
-        )
-      ).flatMap { resp =>
-        IO.interruptible {
-          Chunk.ByteBuffer(resp.asByteBuffer())
-        }
-      }
+          else IO.pure(chunk)
+        },
+        retries
+      )(scribe.Logger[S3])
 
     fs2.Stream
       .eval(
@@ -652,7 +684,9 @@ private[tasks] class S3(
         fs2.Stream
           .emits(offsets)
           .covary[IO]
-          .parEvalMap(multiPartConcurrency)(downloadPart)
+          .parEvalMap(multiPartConcurrency)(offset =>
+            downloadPart(offset, math.min(chunkSizeBytes, totalSize - offset))
+          )
           .unchunks
       }
 

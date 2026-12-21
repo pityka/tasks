@@ -184,8 +184,8 @@ private[tasks] class S3Storage(
 
     Stream.force(length.map { length =>
       if (length > config.s3MultipartThreshold)
-        s3.readFileMultipart(bucket = bucketName, key = assembledPath, partSize = config.s3DownloadPartSizeMB, multiPartConcurrency = config.s3DownloadParallelism, fromOffset = fromOffset)
-      else s3.readFile(bucketName, assembledPath, fromOffset = fromOffset)
+        s3.readFileMultipart(bucket = bucketName, key = assembledPath, partSize = config.s3DownloadPartSizeMB, multiPartConcurrency = config.s3DownloadParallelism, fromOffset = fromOffset, retries = config.s3RetryMaxAttempts)
+      else s3.readFile(bucket = bucketName, key = assembledPath, fromOffset = fromOffset, retries = config.s3RetryMaxAttempts)
     })
 
   }
@@ -197,8 +197,11 @@ private[tasks] class S3Storage(
 
       val assembledPath = assembleName(path)
 
-      val downloadAndVerify = s3
-        .getObjectMetadata(bucketName, assembledPath)
+      tasks.util
+        .retryIO(s"s3 metadata of $assembledPath")(
+          s3.getObjectMetadata(bucketName, assembledPath),
+          config.s3RetryMaxAttempts
+        )(scribe.Logger[ManagedFileStorage])
         .flatMap {
           case None =>
             IO.raiseError(
@@ -208,8 +211,8 @@ private[tasks] class S3Storage(
             val (size1, _) = getLengthAndHash(metadata)
             val source =
               if (size1 > config.s3MultipartThreshold)
-                s3.readFileMultipart(bucket = bucketName, key = assembledPath, partSize = config.s3DownloadPartSizeMB, multiPartConcurrency = config.s3DownloadParallelism)
-              else s3.readFile(bucketName, assembledPath)
+                s3.readFileMultipart(bucket = bucketName, key = assembledPath, partSize = config.s3DownloadPartSizeMB, multiPartConcurrency = config.s3DownloadParallelism, fromOffset = 0L, retries = config.s3RetryMaxAttempts)
+              else s3.readFile(bucket = bucketName, key = assembledPath, fromOffset = 0L, retries = config.s3RetryMaxAttempts)
 
             source
               .through(
@@ -227,11 +230,6 @@ private[tasks] class S3Storage(
                 file
               }
         }
-
-      tasks.util.retryIO(s"download of $assembledPath")(
-        downloadAndVerify,
-        config.s3RetryMaxAttempts
-      )(scribe.Logger[ManagedFileStorage])
 
     }(file => IO(file.delete))
 

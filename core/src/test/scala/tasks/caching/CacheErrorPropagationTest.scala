@@ -25,7 +25,8 @@ class CacheErrorPropagationTest extends AnyFunSuite with Matchers {
     httpClient = None,
     s3DownloadPartSizeMB = 1,
     s3DownloadParallelism = 64,
-    s3MultipartThreshold = 1024L * 1024 * 10
+    s3MultipartThreshold = 1024L * 1024 * 10,
+    s3DownloadRetries = 0
   )
 
   implicit val prefix: FileServicePrefix = FileServicePrefix(Vector("test"))

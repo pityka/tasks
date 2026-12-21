@@ -219,7 +219,8 @@ object ExtendedTaskSystemComponents {
                 httpClient = http,
                 s3DownloadPartSizeMB = config.s3DownloadPartSizeMB,
                 s3DownloadParallelism = config.s3DownloadParallelism,
-                s3MultipartThreshold = config.s3MultipartThreshold
+                s3MultipartThreshold = config.s3MultipartThreshold,
+                s3DownloadRetries = config.s3RetryMaxAttempts
               )
             }
           }
