@@ -178,11 +178,8 @@ class DynamoCodecRoundTripTest extends FunSuite with Matchers {
       )
     val attrs = DynamoDiff.encodeResources(
       knownLaunchers = Map(launcherA -> Some(node), launcherB -> None),
-      counters = Map(launcherA -> 7L, launcherB -> 11L),
       nodes = nodes,
       mainProcesses = Set("session-x", "session-y"),
-      completedCount = Map.empty,
-      failedCount = Map.empty,
       ver = 99L
     )
     val javaAttrs =
@@ -193,7 +190,6 @@ class DynamoCodecRoundTripTest extends FunSuite with Matchers {
       launcherA -> Some(node),
       launcherB -> None
     )
-    fields.counters shouldBe Map(launcherA -> 7L, launcherB -> 11L)
     fields.nodes shouldBe nodes
     fields.mainProcesses shouldBe Set("session-x", "session-y")
   }

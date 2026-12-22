@@ -94,8 +94,9 @@ class MainProcessResourceTestSuite extends FunSuite with Matchers {
         config = Some(workerConfig),
         s3Client = Resource.pure(None),
         elasticSupport = Resource.pure(None),
-        externalQueueState =
-          Resource.pure(Some(Transaction.fromRef(queueState))),
+        externalQueueState = Resource.pure(
+          Some(tasks.queue.RefQueueState.fromStateRef(queueState))
+        ),
         meterProvider = Resource.pure[
           IO,
           org.typelevel.otel4s.metrics.MeterProvider[IO]

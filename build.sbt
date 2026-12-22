@@ -176,6 +176,12 @@ lazy val core = project
   .settings(stableBinarySettings)
   .settings(
     mimaBinaryIssueFilters ++= Seq(
+      ProblemFilters.exclude[ReversedMissingMethodProblem](
+        "tasks.util.Transaction.incrementCounter"
+      ),
+      ProblemFilters.exclude[ReversedMissingMethodProblem](
+        "tasks.util.Transaction.deleteCounter"
+      ),
       ProblemFilters.exclude[DirectMissingMethodProblem](
         "tasks.util.message.MessageData#AskForWork.this"
       ),

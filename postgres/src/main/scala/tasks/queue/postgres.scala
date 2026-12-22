@@ -43,6 +43,14 @@ object Postgres {
             Void.codec
           )
         )
+      val createdResults = session
+        .execute(
+          Command(
+            s"CREATE TABLE if not exists ${table}results (address text primary key, value text)",
+            Origin.unknown,
+            Void.codec
+          )
+        )
       val count = session
         .unique(
           Query(
@@ -67,7 +75,7 @@ object Postgres {
         else IO.unit
       )
 
-      created *> insert
+      created *> createdResults *> insert
     }
     Resource.eval(prepare.map(_ => new PostgresTransaction(session, table)))
 
@@ -76,9 +84,12 @@ object Postgres {
   private[tasks] class PostgresTransaction(
       session: Session[IO],
       table: String
-  ) extends tasks.util.Transaction[tasks.queue.QueueImpl.State] {
+  ) extends tasks.util.Transaction[tasks.queue.QueueImpl.State]
+      with ProxyResultStore {
     import skunk.implicits._
     import skunk.codec.all._
+
+    private val resultsTable: String = table + "results"
 
     override def flatModify[B](update: State => (State, IO[B])): IO[B] = {
       val tx = session
@@ -128,6 +139,85 @@ object Postgres {
         case Some(raw) => SerializableQueueState.decode(raw)
       }
     }
+
+    override def putProxyResult(
+        address: tasks.util.message.Address,
+        result: QueueImpl.ProxyResult
+    ): IO[Unit] = {
+      val value = new String(
+        QueueStateCodecs.encode(result)(QueueStateCodecs.proxyResultCodec),
+        java.nio.charset.StandardCharsets.UTF_8
+      )
+      val command = Command(
+        s"INSERT INTO $resultsTable (address, value) VALUES ($$1, $$2) " +
+          "ON CONFLICT (address) DO UPDATE SET value = EXCLUDED.value",
+        Origin.unknown,
+        text ~ text
+      )
+      session.prepare(command).flatMap(_.execute((address.value, value))).void
+    }
+
+    override def pollProxyResult(
+        address: tasks.util.message.Address
+    ): IO[Option[QueueImpl.ProxyResult]] = {
+      val selectQuery = Query(
+        s"SELECT value FROM $resultsTable WHERE address = $$1",
+        Origin.unknown,
+        text,
+        text
+      )
+      session.prepare(selectQuery).flatMap(_.option(address.value)).flatMap {
+        case None => IO.pure(Option.empty[QueueImpl.ProxyResult])
+        case Some(value) =>
+          val deleteCommand = Command(
+            s"DELETE FROM $resultsTable WHERE address = $$1",
+            Origin.unknown,
+            text
+          )
+          session
+            .prepare(deleteCommand)
+            .flatMap(_.execute(address.value))
+            .as(
+              (Some(
+                QueueStateCodecs.decode(
+                  value.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                )(QueueStateCodecs.proxyResultCodec)
+              ): Option[QueueImpl.ProxyResult])
+            )
+      }
+    }
+
+    override def dropProxyResultsForSession(sessionId: String): IO[Unit] = {
+      val selectAll = Query(
+        s"SELECT address FROM $resultsTable",
+        Origin.unknown,
+        Void.codec,
+        text
+      )
+      session.execute(selectAll).flatMap { addresses =>
+        val toDelete =
+          addresses.filter(a => tasks.util.SessionId.belongsTo(a, sessionId))
+        val deleteCommand = Command(
+          s"DELETE FROM $resultsTable WHERE address = $$1",
+          Origin.unknown,
+          text
+        )
+        session.prepare(deleteCommand).flatMap { pc =>
+          toDelete.foldLeft(IO.unit)((acc, a) => acc *> pc.execute(a).void)
+        }
+      }
+    }
+
+    override def clearAllProxyResults: IO[Unit] =
+      session
+        .execute(
+          Command(
+            s"DELETE FROM $resultsTable",
+            Origin.unknown,
+            Void.codec
+          )
+        )
+        .void
 
   }
 

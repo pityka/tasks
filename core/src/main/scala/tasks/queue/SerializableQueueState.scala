@@ -33,11 +33,8 @@ private[tasks] case class SerializableQueueState(
     knownLaunchers = knownLaunchers.toMap,
     counters = counters.toMap,
     nodes = nodes,
-    completedResults = completedResults.toMap,
     mainProcesses = mainProcesses.toSet,
-    enqueueTimestamps = enqueueTimestamps.toMap,
-    completedCount = completedCount.toMap,
-    failedCount = failedCount.toMap
+    enqueueTimestamps = enqueueTimestamps.toMap
   )
 }
 
@@ -48,11 +45,8 @@ private[tasks] object SerializableQueueState {
     knownLaunchers = state.knownLaunchers.toList,
     counters = state.counters.toList,
     nodes = state.nodes,
-    completedResults = state.completedResults.toList,
     mainProcesses = state.mainProcesses.toList.sorted,
-    enqueueTimestamps = state.enqueueTimestamps.toList,
-    completedCount = state.completedCount.toList,
-    failedCount = state.failedCount.toList
+    enqueueTimestamps = state.enqueueTimestamps.toList
   )
 
   import com.github.plokhotnyuk.jsoniter_scala.core._

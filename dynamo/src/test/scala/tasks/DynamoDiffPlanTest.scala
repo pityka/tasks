@@ -38,7 +38,6 @@ class DynamoDiffPlanTest extends FunSuite with Matchers {
       oldState = State.empty,
       newState = State.empty,
       baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L
     )
     plan.chunks shouldBe empty
@@ -52,7 +51,6 @@ class DynamoDiffPlanTest extends FunSuite with Matchers {
         QueueImpl.LauncherJoined(LauncherName("l"), None)
       ),
       baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L
     )
     plan.chunks.size shouldBe 1
@@ -72,7 +70,6 @@ class DynamoDiffPlanTest extends FunSuite with Matchers {
       oldState = State.empty,
       newState = newState,
       baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L
     )
     plan.chunks.size shouldBe 1
@@ -89,7 +86,6 @@ class DynamoDiffPlanTest extends FunSuite with Matchers {
       oldState = State.empty,
       newState = State.empty.update(QueueImpl.Enqueued(sch, List(proxy), 0L)),
       baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 5L
     )
     plan.chunks.size shouldBe 1
@@ -107,29 +103,33 @@ class DynamoDiffPlanTest extends FunSuite with Matchers {
       SchedulerFixtures.scheduleTask(s"bulk-$i", s"bulk-h-$i")
     )
     val proxy = Proxy(Address("p-bulk"))
-    val newState = bulk.foldLeft(State.empty) { (acc, sch) =>
-      acc.update(QueueImpl.Enqueued(sch, List(proxy), 0L))
-    }.update(QueueImpl.MainProcessJoined("s"))
+    val newState = bulk
+      .foldLeft(State.empty) { (acc, sch) =>
+        acc.update(QueueImpl.Enqueued(sch, List(proxy), 0L))
+      }
+      .update(QueueImpl.MainProcessJoined("s"))
     val plan = DynamoDiff.plan(
       table = table,
       oldState = State.empty,
       newState = newState,
       baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L
     )
     plan.chunks.size should be > 1
     val resourcesPutInLast =
       plan.chunks.last.exists { op =>
         op.put() != null &&
-          op.put().item().get("pk").s() == DynamoQueueState.ResourcesPartitionKey
+        op.put().item().get("pk").s() == DynamoQueueState.ResourcesPartitionKey
       }
     resourcesPutInLast shouldBe true
     val resourcesPutInEarlier =
       plan.chunks.init.exists { chunk =>
         chunk.exists { op =>
           op.put() != null &&
-            op.put().item().get("pk").s() == DynamoQueueState.ResourcesPartitionKey
+          op.put()
+            .item()
+            .get("pk")
+            .s() == DynamoQueueState.ResourcesPartitionKey
         }
       }
     resourcesPutInEarlier shouldBe false
@@ -150,13 +150,15 @@ class DynamoDiffPlanTest extends FunSuite with Matchers {
       oldState = oldState,
       newState = State.empty,
       baseTaskVersions = Map(sch.description.hash -> baseVer),
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L
     )
     plan.chunks.size shouldBe 1
     val deleteOp = plan.chunks.head.find(_.delete() != null).get.delete()
     deleteOp.key().get("sk").s() shouldBe sch.description.hash
-    deleteOp.expressionAttributeValues().get(":ver").n() shouldBe baseVer.toString
+    deleteOp
+      .expressionAttributeValues()
+      .get(":ver")
+      .n() shouldBe baseVer.toString
   }
 
   test(
@@ -166,7 +168,8 @@ class DynamoDiffPlanTest extends FunSuite with Matchers {
     val proxyA = Proxy(Address("p-upd-a"))
     val proxyB = Proxy(Address("p-upd-b"))
     val oldState = State.empty.update(QueueImpl.Enqueued(sch, List(proxyA), 0L))
-    val newState = State.empty.update(QueueImpl.Enqueued(sch, List(proxyA), 0L))
+    val newState = State.empty
+      .update(QueueImpl.Enqueued(sch, List(proxyA), 0L))
       .update(QueueImpl.Enqueued(sch, List(proxyB), 0L))
     val baseVer = 3L
     val plan = DynamoDiff.plan(
@@ -174,13 +177,15 @@ class DynamoDiffPlanTest extends FunSuite with Matchers {
       oldState = oldState,
       newState = newState,
       baseTaskVersions = Map(sch.description.hash -> baseVer),
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L
     )
-    val putOp = plan.chunks.head.find(op =>
-      op.put() != null &&
-        op.put().item().get("pk").s() == DynamoQueueState.TasksPartitionKey
-    ).get.put()
+    val putOp = plan.chunks.head
+      .find(op =>
+        op.put() != null &&
+          op.put().item().get("pk").s() == DynamoQueueState.TasksPartitionKey
+      )
+      .get
+      .put()
     putOp.conditionExpression() shouldBe "#ver = :ver"
     putOp.expressionAttributeValues().get(":ver").n() shouldBe baseVer.toString
     putOp.item().get("ver").n() shouldBe (baseVer + 1).toString
@@ -196,13 +201,15 @@ class DynamoDiffPlanTest extends FunSuite with Matchers {
       oldState = State.empty,
       newState = State.empty.update(QueueImpl.Enqueued(sch, List(proxy), 0L)),
       baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L
     )
-    val putOp = plan.chunks.head.find(op =>
-      op.put() != null &&
-        op.put().item().get("pk").s() == DynamoQueueState.TasksPartitionKey
-    ).get.put()
+    val putOp = plan.chunks.head
+      .find(op =>
+        op.put() != null &&
+          op.put().item().get("pk").s() == DynamoQueueState.TasksPartitionKey
+      )
+      .get
+      .put()
     putOp.conditionExpression() shouldBe "attribute_not_exists(#pk)"
     putOp.item().get("ver").n() shouldBe "1"
   }

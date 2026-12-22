@@ -31,6 +31,8 @@ import tasks.util.config.TasksConfig
 
 private[tasks] final class QueueMetrics(
     cacheHitCounter: Counter[IO, Long],
+    completedCounter: Counter[IO, Long],
+    failedCounter: Counter[IO, Long],
     executionDuration: Histogram[IO, Double],
     queueWaitTime: Histogram[IO, Double],
     cap: Int,
@@ -137,8 +139,12 @@ private[tasks] final class QueueMetrics(
       elapsedNanos: Long
   ): IO[Unit] =
     attrsFor(description.taskId).flatMap { attrs =>
-      executionDuration.record(elapsedNanos / 1e9, attrs)
+      executionDuration.record(elapsedNanos / 1e9, attrs) *>
+        completedCounter.inc(attrs)
     }
+
+  def onTaskFailed(description: HashedTaskDescription): IO[Unit] =
+    attrsFor(description.taskId).flatMap(failedCounter.inc(_))
 
   def onCacheHit(description: HashedTaskDescription): IO[Unit] =
     attrsFor(description.taskId).flatMap(cacheHitCounter.inc(_))
@@ -230,6 +236,18 @@ private[tasks] object QueueMetrics {
           )
           .create
       )
+      completed <- Resource.eval(
+        meter
+          .counter[Long]("tasks.completed.count")
+          .withDescription("Cumulative successful task completions.")
+          .create
+      )
+      failed <- Resource.eval(
+        meter
+          .counter[Long]("tasks.failed.count")
+          .withDescription("Cumulative task execution failures.")
+          .create
+      )
       admittedRef <- Resource.eval(Ref.of[IO, Set[(String, Int)]](Set.empty))
       overflowWarnedRef <- Resource.eval(Ref.of[IO, Boolean](false))
       admittedLabelsRef <- Resource.eval(Ref.of[IO, Set[String]](Set.empty))
@@ -239,6 +257,8 @@ private[tasks] object QueueMetrics {
       // gauge callbacks can call it and share the same admittance set.
       qm = new QueueMetrics(
         cacheHitCounter = cacheHit,
+        completedCounter = completed,
+        failedCounter = failed,
         executionDuration = execution,
         queueWaitTime = waitTime,
         cap = cap,
@@ -248,44 +268,6 @@ private[tasks] object QueueMetrics {
         admittedLabels = admittedLabelsRef,
         labelOverflowWarned = labelOverflowWarnedRef
       )
-
-      completedCount <- Resource
-        .eval(
-          meter
-            .observableCounter[Long]("tasks.completed.count")
-            .withDescription(
-              "Cumulative successful task completions"
-            )
-            .createObserver
-        )
-        .map { obs =>
-          Binding(
-            obs,
-            st =>
-              sequenceRecords(st.completedCount.toVector) { case (taskId, c) =>
-                qm.attrsFor(taskId).flatMap(attrs => obs.record(c, attrs))
-              }
-          )
-        }
-
-      failedCount <- Resource
-        .eval(
-          meter
-            .observableCounter[Long]("tasks.failed.count")
-            .withDescription(
-              "Cumulative task execution failures."
-            )
-            .createObserver
-        )
-        .map { obs =>
-          Binding(
-            obs,
-            st =>
-              sequenceRecords(st.failedCount.toVector) { case (taskId, c) =>
-                qm.attrsFor(taskId).flatMap(attrs => obs.record(c, attrs))
-              }
-          )
-        }
 
       queuedCount <- Resource
         .eval(
@@ -423,9 +405,7 @@ private[tasks] object QueueMetrics {
         nodesRunning,
         nodesPending,
         nodesInflight,
-        cumulativeRequested,
-        completedCount,
-        failedCount
+        cumulativeRequested
       ) ::: nodeRegistry ::: launcherAvailable ::: queuedResources ::: labels
 
       _ <- meter.batchCallback(

@@ -124,15 +124,14 @@ class QueueMetricsTest extends AnyFunSuite with Matchers {
   }
 
   test(
-    "counters read cumulative completed/failed from shared state"
+    "onTaskDone and onTaskFailed increment the completed/failed counters per task"
   ) {
-    val state = QueueImpl.State.empty.copy(
-      completedCount =
-        Map(TaskId("alignment", 3) -> 2L, TaskId("variant_call", 1) -> 1L),
-      failedCount = Map(TaskId("alignment", 3) -> 1L)
-    )
-
-    val metrics = collect(IO.pure(state))(_ => IO.unit)
+    val metrics = collect() { qm =>
+      qm.onTaskDone(descA, 1000L) *>
+        qm.onTaskDone(descA, 1000L) *>
+        qm.onTaskDone(descB, 1000L) *>
+        qm.onTaskFailed(descA)
+    }
 
     sumPointsByTask(
       find(metrics, "tasks.completed.count"),
@@ -149,6 +148,28 @@ class QueueMetricsTest extends AnyFunSuite with Matchers {
       "alignment",
       "3"
     ) shouldBe 1L
+  }
+
+  test(
+    "each process counts only its own completions so the backend sum is the true total"
+  ) {
+    val processA = collect() { qm =>
+      qm.onTaskDone(descA, 1000L) *> qm.onTaskDone(descA, 1000L)
+    }
+    val processB = collect() { qm =>
+      qm.onTaskDone(descA, 1000L) *>
+        qm.onTaskDone(descA, 1000L) *>
+        qm.onTaskDone(descA, 1000L)
+    }
+
+    val a =
+      sumPointsByTask(find(processA, "tasks.completed.count"), "alignment", "3")
+    val b =
+      sumPointsByTask(find(processB, "tasks.completed.count"), "alignment", "3")
+
+    a shouldBe 2L
+    b shouldBe 3L
+    (a + b) shouldBe 5L
   }
 
   test(
@@ -281,22 +302,19 @@ class QueueMetricsTest extends AnyFunSuite with Matchers {
 
     val descC = HashedTaskDescription(TaskId("third_task", 1), "h")
 
-    val state = QueueImpl.State.empty.copy(
-      completedCount = Map(
-        descA.taskId -> 1L,
-        descB.taskId -> 1L,
-        descC.taskId -> 1L
-      )
-    )
-
     val metrics = MetricsTestkit
       .inMemory[IO]()
       .use { testkit =>
         QueueMetrics
-          .make(testkit.meterProvider, IO.pure(state))(
+          .make(testkit.meterProvider, IO.pure(QueueImpl.State.empty))(
             capOverrideConfig
           )
-          .use { _ => testkit.collectMetrics }
+          .use { qm =>
+            qm.onTaskDone(descA, 1000L) *>
+              qm.onTaskDone(descB, 1000L) *>
+              qm.onTaskDone(descC, 1000L) *>
+              testkit.collectMetrics
+          }
       }
       .unsafeRunSync()
 

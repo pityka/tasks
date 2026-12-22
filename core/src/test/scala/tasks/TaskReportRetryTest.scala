@@ -35,11 +35,6 @@ object TaskReportRetryTest extends TestHelpers {
     )
   }
 
-  /* Fails the first `failFirst` state updates which move a task out of
-   * scheduledTasks and store a result for its proxy. That pair of changes only
-   * happens in taskSuccess, so this fails the launcher's report of a completed
-   * task without touching enqueueing, scheduling, polling or heartbeating.
-   */
   final class FailsFirstCompletionReports(
       underlying: Transaction[QueueImpl.State],
       failures: Ref[IO, Int],
@@ -54,8 +49,7 @@ object TaskReportRetryTest extends TestHelpers {
       underlying.get.flatMap { before =>
         val after = update(before)._1
         val reportsACompletedTask =
-          after.scheduledTasks.size < before.scheduledTasks.size &&
-            after.completedResults.size > before.completedResults.size
+          after.scheduledTasks.size < before.scheduledTasks.size
 
         failures.get.flatMap { alreadyFailed =>
           if (reportsACompletedTask && alreadyFailed < failFirst)

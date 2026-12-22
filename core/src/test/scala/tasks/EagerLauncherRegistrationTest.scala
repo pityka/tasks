@@ -44,8 +44,9 @@ object EagerLauncherRegistrationTest extends TestHelpers {
           config = Some(config),
           s3Client = Resource.pure(None),
           elasticSupport = Resource.pure(None),
-          externalQueueState =
-            Resource.pure(Some(tasks.util.Transaction.fromRef(queueStateRef))),
+          externalQueueState = Resource.pure(
+            Some(tasks.queue.RefQueueState.fromStateRef(queueStateRef))
+          ),
           exitCode = exitCode
         )
       }

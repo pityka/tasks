@@ -53,13 +53,6 @@ private[tasks] object DynamoDiff {
   private def m(entries: Map[String, AttributeValue]): AttributeValue =
     AttributeValue.builder().m(entries.asJava).build()
 
-  private def taskIdKey(id: TaskId): String = s"${id.id}@${id.version}"
-
-  private def parseTaskIdKey(k: String): TaskId = {
-    val idx = k.lastIndexOf('@')
-    TaskId(k.substring(0, idx), k.substring(idx + 1).toInt)
-  }
-
   private[tasks] def gzip(bytes: Array[Byte]): Array[Byte] = {
     val out = new java.io.ByteArrayOutputStream()
     val gz = new java.util.zip.GZIPOutputStream(out)
@@ -139,32 +132,22 @@ private[tasks] object DynamoDiff {
 
   def encodeResources(
       knownLaunchers: Map[LauncherName, Option[Node]],
-      counters: Map[LauncherName, Long],
       nodes: NodeRegistryState.State,
       mainProcesses: Set[String],
-      completedCount: Map[TaskId, Long],
-      failedCount: Map[TaskId, Long],
       ver: Long
   ): Map[String, AttributeValue] = {
     val knownLaunchersMap: Map[String, AttributeValue] =
       knownLaunchers.map { case (name, nodeOpt) =>
         name.name -> b(encode(nodeOpt))
       }
-    val countersMap: Map[String, AttributeValue] =
-      counters.map { case (name, value) => name.name -> n(value) }
     val mainProcList: List[AttributeValue] =
       mainProcesses.toList.sorted.map(s)
-    def taskIdLongMap(src: Map[TaskId, Long]): Map[String, AttributeValue] =
-      src.map { case (taskId, c) => taskIdKey(taskId) -> n(c) }
     Map(
       Attr.Pk -> s(ResourcesPartitionKey),
       Attr.Sk -> s(ResourcesSortKey),
       Attr.KnownLaunchers -> m(knownLaunchersMap),
-      Attr.Counters -> m(countersMap),
       Attr.Nodes -> b(gzip(encode(nodes))),
       Attr.MainProcesses -> l(mainProcList),
-      Attr.CompletedCount -> m(taskIdLongMap(completedCount)),
-      Attr.FailedCount -> m(taskIdLongMap(failedCount)),
       Attr.Ver -> n(ver)
     )
   }
@@ -181,14 +164,6 @@ private[tasks] object DynamoDiff {
         .map { case (name, av) =>
           LauncherName(name) -> decode[Option[Node]](av.b().asByteArray())
         }
-    val counters: Map[LauncherName, Long] =
-      attrs(Attr.Counters)
-        .m()
-        .asScala
-        .toMap
-        .map { case (name, av) =>
-          LauncherName(name) -> av.n().toLong
-        }
     val nodes: NodeRegistryState.State =
       decode[NodeRegistryState.State](
         gunzip(attrs(Attr.Nodes).b().asByteArray())
@@ -196,28 +171,12 @@ private[tasks] object DynamoDiff {
     val mainProcesses: Set[String] =
       attrs(Attr.MainProcesses).l().asScala.toList.map(_.s()).toSet
 
-    def taskIdLongMap(key: String): Map[TaskId, Long] =
-      attrs
-        .get(key)
-        .map(av =>
-          av.m()
-            .asScala
-            .toMap
-            .map { case (k, av) => parseTaskIdKey(k) -> av.n().toLong }
-        )
-        .getOrElse(Map.empty)
-
-    val completedCount = taskIdLongMap(Attr.CompletedCount)
-    val failedCount = taskIdLongMap(Attr.FailedCount)
     val ver = attrs(Attr.Ver).n().toLong
     (
       ResourcesFields(
         knownLaunchers = knownLaunchers,
-        counters = counters,
         nodes = nodes,
-        mainProcesses = mainProcesses,
-        completedCount = completedCount,
-        failedCount = failedCount
+        mainProcesses = mainProcesses
       ),
       ver
     )
@@ -229,17 +188,6 @@ private[tasks] object DynamoDiff {
   private[tasks] def parseAddressFromSk(sk: String): String =
     QueueStateDiff.parseAddressFromSk(sk)
 
-  private def encodeResultChunkAttrs(
-      sk: String,
-      chunk: Array[Byte],
-      ver: Long
-  ): Map[String, AttributeValue] = Map(
-    Attr.Pk -> s(ResultsPartitionKey),
-    Attr.Sk -> s(sk),
-    Attr.Blob -> b(chunk),
-    Attr.Ver -> n(ver)
-  )
-
   def decodeResultChunkItem(
       item: java.util.Map[String, AttributeValue]
   ): (String, (Array[Byte], Long)) = {
@@ -250,16 +198,11 @@ private[tasks] object DynamoDiff {
     (sk, (chunk, ver))
   }
 
-  def assembleCompletedResults(
-      chunkMap: Map[String, (Array[Byte], Long)]
-  ): Map[Address, ProxyResult] =
-    QueueStateDiff.assembleCompletedResults(chunkMap)
-
   def assembleState(
       taskMap: Map[String, (ScheduleTask, TaskItemFields, Long)],
-      completedResults: Map[Address, ProxyResult],
+      counters: Map[LauncherName, Long],
       resources: ResourcesFields
-  ): State = QueueStateDiff.assembleState(taskMap, completedResults, resources)
+  ): State = QueueStateDiff.assembleState(taskMap, counters, resources)
 
   private def putNewTaskItem(
       table: String,
@@ -322,11 +265,8 @@ private[tasks] object DynamoDiff {
   ): TransactWriteItem = {
     val attrs = encodeResources(
       knownLaunchers = resources.knownLaunchers,
-      counters = resources.counters,
       nodes = resources.nodes,
       mainProcesses = resources.mainProcesses,
-      completedCount = resources.completedCount,
-      failedCount = resources.failedCount,
       ver = newVer
     )
     val put = Put
@@ -338,59 +278,6 @@ private[tasks] object DynamoDiff {
       .expressionAttributeValues(Map(":ver" -> n(baseVer)).asJava)
       .build()
     TransactWriteItem.builder().put(put).build()
-  }
-
-  private def putNewResultChunk(
-      table: String,
-      sk: String,
-      chunk: Array[Byte]
-  ): TransactWriteItem = {
-    val put = Put
-      .builder()
-      .tableName(table)
-      .item(encodeResultChunkAttrs(sk, chunk, 1L).asJava)
-      .conditionExpression("attribute_not_exists(#pk)")
-      .expressionAttributeNames(Map("#pk" -> Attr.Pk).asJava)
-      .build()
-    TransactWriteItem.builder().put(put).build()
-  }
-
-  private def updateResultChunk(
-      table: String,
-      sk: String,
-      chunk: Array[Byte],
-      baseVer: Long
-  ): TransactWriteItem = {
-    val put = Put
-      .builder()
-      .tableName(table)
-      .item(encodeResultChunkAttrs(sk, chunk, baseVer + 1).asJava)
-      .conditionExpression("#ver = :ver")
-      .expressionAttributeNames(Map("#ver" -> Attr.Ver).asJava)
-      .expressionAttributeValues(Map(":ver" -> n(baseVer)).asJava)
-      .build()
-    TransactWriteItem.builder().put(put).build()
-  }
-
-  private def deleteResultChunk(
-      table: String,
-      sk: String,
-      baseVer: Long
-  ): TransactWriteItem = {
-    val del = Delete
-      .builder()
-      .tableName(table)
-      .key(
-        Map(
-          Attr.Pk -> s(ResultsPartitionKey),
-          Attr.Sk -> s(sk)
-        ).asJava
-      )
-      .conditionExpression("#ver = :ver")
-      .expressionAttributeNames(Map("#ver" -> Attr.Ver).asJava)
-      .expressionAttributeValues(Map(":ver" -> n(baseVer)).asJava)
-      .build()
-    TransactWriteItem.builder().delete(del).build()
   }
 
   private def resourcesConditionCheck(
@@ -429,22 +316,6 @@ private[tasks] object DynamoDiff {
       )
   }
 
-  private def toResultChunkTransact(
-      table: String,
-      op: TransactionalStateDiff.Op[Array[Byte]]
-  ): TransactWriteItem = op match {
-    case TransactionalStateDiff.Insert(sk, chunk) =>
-      putNewResultChunk(table, sk, chunk)
-    case TransactionalStateDiff.Update(sk, chunk, baseVer) =>
-      updateResultChunk(table, sk, chunk, baseVer)
-    case TransactionalStateDiff.Delete(sk, baseVer) =>
-      deleteResultChunk(table, sk, baseVer)
-    case TransactionalStateDiff.CheckVersion(sk, baseVer) =>
-      throw new IllegalStateException(
-        s"CheckVersion is not generated for result chunks (sk=$sk, ver=$baseVer)"
-      )
-  }
-
   private def resourcesTerminalOp(
       table: String,
       op: TransactionalStateDiff.Op[ResourcesFields]
@@ -462,17 +333,14 @@ private[tasks] object DynamoDiff {
       oldState: State,
       newState: State,
       baseTaskVersions: Map[String, Long],
-      baseResultChunkVersions: Map[String, Long],
       baseResourcesVersion: Long
   ): Plan = {
     val diff = QueueStateDiff.diff(
       oldState = oldState,
       newState = newState,
       baseTaskVersions = baseTaskVersions,
-      baseResultChunkVersions = baseResultChunkVersions,
       baseResourcesVersion = baseResourcesVersion,
-      resourcesSingletonKey = ResourcesSortKey,
-      chunkPayloadBytes = ChunkPayloadBytes
+      resourcesSingletonKey = ResourcesSortKey
     )
 
     val taskUnits: List[TransactionalStateDiff.WriteUnit[TransactWriteItem]] =
@@ -492,36 +360,7 @@ private[tasks] object DynamoDiff {
         TransactionalStateDiff.WriteUnit(List(item), bytes)
       }
 
-    val resultUnits: List[TransactionalStateDiff.WriteUnit[TransactWriteItem]] = {
-      val grouped: Map[String, List[TransactionalStateDiff.Op[Array[Byte]]]] =
-        diff.resultChunkOps.groupBy(op => QueueStateDiff.parseAddressFromSk(op.key))
-      grouped.toList.map { case (addressValue, opsForAddress) =>
-        val items = opsForAddress.map(op => toResultChunkTransact(table, op))
-        val bytes = items.map(estimateOpBytes).sum
-        if (bytes > MaxDataBytesPerTransaction) {
-          val address = Address(addressValue)
-          val resultOpt = newState.completedResults
-            .get(address)
-            .orElse(oldState.completedResults.get(address))
-          val taskHint =
-            QueueStateDiff
-              .taskDescriptionForProxy(oldState, address)
-              .orElse(QueueStateDiff.taskDescriptionForProxy(newState, address))
-          throw new DynamoQueueState.OversizedUnitException(
-            formatOversizedMessage(
-              addressValue = addressValue,
-              bytes = bytes,
-              limit = MaxDataBytesPerTransaction,
-              result = resultOpt,
-              taskDescription = taskHint
-            )
-          )
-        }
-        TransactionalStateDiff.WriteUnit(items, bytes)
-      }
-    }
-
-    val units = taskUnits ++ resultUnits
+    val units = taskUnits
 
     val dataChunks: List[List[TransactWriteItem]] =
       if (units.isEmpty) Nil
@@ -530,7 +369,9 @@ private[tasks] object DynamoDiff {
           units = units,
           maxOpsPerChunk = MaxDataOpsPerChunk,
           maxBytesPerChunk = MaxDataBytesPerTransaction,
-          describeOversized = (u: TransactionalStateDiff.WriteUnit[TransactWriteItem]) =>
+          describeOversized = (u: TransactionalStateDiff.WriteUnit[
+            TransactWriteItem
+          ]) =>
             s"DynamoDB TransactWriteItems unit of ${u.bytes} bytes " +
               s"exceeds the per-transaction limit of $MaxDataBytesPerTransaction bytes " +
               s"(${u.ops.size} ops)"
@@ -547,8 +388,6 @@ private[tasks] object DynamoDiff {
             s"knownLaunchers=${newState.knownLaunchers.size}, " +
             s"counters=${newState.counters.size}, " +
             s"mainProcesses=${newState.mainProcesses.size}, " +
-            s"completedCount=${newState.completedCount.size}, " +
-            s"failedCount=${newState.failedCount.size}, " +
             s"nodes.running=${newState.nodes.running.size}, " +
             s"nodes.pending=${newState.nodes.pending.size}, " +
             s"nodes.inFlightRequests=${newState.nodes.inFlightRequests.size}."
@@ -566,8 +405,10 @@ private[tasks] object DynamoDiff {
       op: TransactionalStateDiff.Op[TaskItemFields]
   ): Option[(ScheduleTask, String)] = {
     val sk = op.key
-    val fromNew = QueueStateDiff.taskItemsOf(newState).get(sk).map(f => (f.sch, f.status))
-    val fromOld = QueueStateDiff.taskItemsOf(oldState).get(sk).map(f => (f.sch, f.status))
+    val fromNew =
+      QueueStateDiff.taskItemsOf(newState).get(sk).map(f => (f.sch, f.status))
+    val fromOld =
+      QueueStateDiff.taskItemsOf(oldState).get(sk).map(f => (f.sch, f.status))
     fromNew.orElse(fromOld)
   }
 
@@ -618,7 +459,9 @@ private[tasks] object DynamoDiff {
     case QueueImpl.ProxyResultFailure(cause) =>
       val stack = cause.getStackTrace
         .take(5)
-        .map(e => s"    at ${e.getClassName}.${e.getMethodName}(${e.getFileName}:${e.getLineNumber})")
+        .map(e =>
+          s"    at ${e.getClassName}.${e.getMethodName}(${e.getFileName}:${e.getLineNumber})"
+        )
         .mkString("\n")
       val msg = Option(cause.getMessage).getOrElse("<null>")
       s"ProxyResultFailure(" +
@@ -629,7 +472,7 @@ private[tasks] object DynamoDiff {
         ")"
   }
 
-  private def formatOversizedMessage(
+  private[queue] def formatOversizedMessage(
       addressValue: String,
       bytes: Int,
       limit: Int,

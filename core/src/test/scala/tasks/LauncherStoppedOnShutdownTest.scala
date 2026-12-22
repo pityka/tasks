@@ -24,7 +24,7 @@ object LauncherStoppedOnShutdownTest extends TestHelpers {
 
   val testTask = tasks.Task[Input, Int]("launcherStoppedOnShutdown", 1) {
     _ => _ =>
-    IO(1)
+      IO(1)
   }
 
   val heartbeat = "tasks.failuredetector.heartbeat-interval = 120 s"
@@ -78,7 +78,7 @@ object LauncherStoppedOnShutdownTest extends TestHelpers {
             s3Client = Resource.pure(None),
             elasticSupport = Resource.pure(Some(elasticSupport)),
             externalQueueState = Resource.pure(
-              Some(tasks.util.Transaction.fromRef(queueStateRef))
+              Some(tasks.queue.RefQueueState.fromStateRef(queueStateRef))
             )
           ) { implicit ts =>
             for {
