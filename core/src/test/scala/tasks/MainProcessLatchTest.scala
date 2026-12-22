@@ -35,7 +35,8 @@ object MainProcessLatchTest extends TestHelpers {
 
   def mainProcess(
       queueStateRef: Ref[IO, QueueImpl.State]
-  ): Resource[IO, ExtendedTaskSystemComponents] = mainProcess(queueStateRef, true)
+  ): Resource[IO, ExtendedTaskSystemComponents] =
+    mainProcess(queueStateRef, true)
 
   def mainProcess(
       queueStateRef: Ref[IO, QueueImpl.State],
@@ -48,8 +49,9 @@ object MainProcessLatchTest extends TestHelpers {
           config = Some(config(clearWhenLastExits)),
           s3Client = Resource.pure(None),
           elasticSupport = Resource.pure(None),
-          externalQueueState =
-            Resource.pure(Some(tasks.util.Transaction.fromRef(queueStateRef))),
+          externalQueueState = Resource.pure(
+            Some(tasks.queue.RefQueueState.fromStateRef(queueStateRef))
+          ),
           exitCode = exitCode
         )
       }
@@ -100,9 +102,7 @@ class MainProcessLatchTestSuite extends FunSuite with Matchers {
       queueStateRef =>
         for {
           _ <- queueStateRef.update(state =>
-            state.copy(nodes =
-              state.nodes.copy(cumulativeRequested = 102)
-            )
+            state.copy(nodes = state.nodes.copy(cumulativeRequested = 102))
           )
           whileRunning <- mainProcess(queueStateRef).use { implicit ts =>
             testTask(Input(1))(tasks.ResourceRequest(1, 500)) *>

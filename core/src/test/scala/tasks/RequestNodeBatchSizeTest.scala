@@ -22,8 +22,8 @@ import scala.concurrent.duration._
   *
   * `handleQueueStat` derives the list of node requests to issue from
   * `neededNodes: Map[ResourceRequest, Int]`, but historically did
-  * `neededNodes.take(allowedNewNodes)` (which takes that many *map entries*
-  * \= distinct resource shapes) and then iterated over the entries dropping the
+  * `neededNodes.take(allowedNewNodes)` (which takes that many *map entries* \=
+  * distinct resource shapes) and then iterated over the entries dropping the
   * count via `case (req, _) => ...`. So for the common case of many tasks of
   * the same shape, exactly **one** node was pre-committed and one AWS submit
   * issued per `handleQueueStat` invocation, regardless of `maxNodes`. Combined
@@ -147,7 +147,7 @@ object RequestNodeBatchSizeTest extends TestHelpers {
         Some(testConfig2),
         Resource.pure(None),
         elasticSupport(node),
-        Resource.pure(Some(Transaction.fromRef(stateRef)))
+        Resource.pure(Some(tasks.queue.RefQueueState.fromStateRef(stateRef)))
       ) { implicit ts =>
         import cats.syntax.all._
         val n = 50

@@ -107,12 +107,6 @@ object QueueImpl {
       extends Event
   private[tasks] case class NodeEvent(ev: NodeRegistryState.Event) extends Event
 
-  private[tasks] case class ResultStoredForProxy(
-      proxy: Address,
-      result: ProxyResult
-  ) extends Event
-  private[tasks] case class ResultDeliveredToProxy(proxy: Address) extends Event
-
   private[tasks] sealed trait ProxyResult
   private[tasks] case class ProxyResultSuccess(
       result: UntypedResult,
@@ -185,11 +179,8 @@ object QueueImpl {
       knownLaunchers: Map[LauncherName, Option[Node]],
       counters: Map[LauncherName, Long],
       nodes: NodeRegistryState.State,
-      completedResults: Map[Address, ProxyResult],
       mainProcesses: Set[String],
-      enqueueTimestamps: Map[ScheduleTaskEqualityProjection, Long],
-      completedCount: Map[TaskId, Long],
-      failedCount: Map[TaskId, Long]
+      enqueueTimestamps: Map[ScheduleTaskEqualityProjection, Long]
   ) {
 
     def freeCapacityOfRunningNodes: List[VersionedResourceAvailable] = {
@@ -322,26 +313,16 @@ object QueueImpl {
           }
 
         case TaskDone(sch, launcher, _, _, _) =>
-          val taskId = sch.description.taskId
           copy(
             scheduledTasks = releaseCopy(sch, launcher, delivered = true),
-            queuedTasks = queuedTasks - project(sch),
-            completedCount = completedCount.updated(
-              taskId,
-              completedCount.getOrElse(taskId, 0L) + 1L
-            )
+            queuedTasks = queuedTasks - project(sch)
           )
         case TaskFailed(sch, launcher, completesCaller) =>
-          val taskId = sch.description.taskId
           copy(
             scheduledTasks =
               releaseCopy(sch, launcher, delivered = completesCaller),
             queuedTasks =
-              if (completesCaller) queuedTasks - project(sch) else queuedTasks,
-            failedCount = failedCount.updated(
-              taskId,
-              failedCount.getOrElse(taskId, 0L) + 1L
-            )
+              if (completesCaller) queuedTasks - project(sch) else queuedTasks
           )
         case TaskLauncherStoppedFor(sch, launcher) =>
           copy(scheduledTasks = releaseCopy(sch, launcher, delivered = false))
@@ -360,19 +341,10 @@ object QueueImpl {
             },
             scheduledTasks = scheduledTasks.map { case (key, scheduled) =>
               (key, scheduled.copy(proxies = scheduled.proxies.filter(alive)))
-            },
-            completedResults = completedResults.filterNot { case (address, _) =>
-              tasks.util.SessionId.belongsTo(address.value, session)
             }
           )
         case CacheHit(sch, _) =>
           copy(scheduledTasks = scheduledTasks - project(sch))
-
-        case ResultStoredForProxy(proxy, result) =>
-          copy(completedResults = completedResults.updated(proxy, result))
-
-        case ResultDeliveredToProxy(proxy) =>
-          copy(completedResults = completedResults - proxy)
 
         case MainProcessJoined(session) =>
           copy(mainProcesses = mainProcesses + session)
@@ -463,11 +435,8 @@ object QueueImpl {
         knownLaunchers = Map(),
         counters = Map(),
         nodes = NodeRegistryState.State.empty,
-        completedResults = Map(),
         mainProcesses = Set(),
-        enqueueTimestamps = Map(),
-        completedCount = Map(),
-        failedCount = Map()
+        enqueueTimestamps = Map()
       )
 
   }
@@ -491,22 +460,28 @@ object QueueImpl {
             Ref
               .of[IO, Map[Address, QueueImpl.ProxyResult]](Map.empty)
               .flatMap { localResults =>
-                val q = new QueueImpl(
-                  ref = transaction,
-                  fiberList = ref,
-                  localResults = localResults,
-                  cache = cache,
-                  messenger = messenger,
-                  shutdownNode = shutdownNode,
-                  decideNewNode = decideNewNode,
-                  createNode = createNode,
-                  convertRunningToPending = convertRunningToPending,
-                  unmanagedResource = unmanagedResource,
-                  metrics = metrics,
-                  handleQueueStatMutex = handleQueueStatMutex,
-                  mainProcessSession = mainProcessSession
-                )
-                q.joinAsMainProcess *> q.startCounterLoops.map(_ => q)
+                (transaction match {
+                  case p: ProxyResultStore => IO.pure(p)
+                  case _                   => RefProxyResultStore.make
+                }).flatMap { proxyStore =>
+                  val q = new QueueImpl(
+                    ref = transaction,
+                    fiberList = ref,
+                    localResults = localResults,
+                    proxyStore = proxyStore,
+                    cache = cache,
+                    messenger = messenger,
+                    shutdownNode = shutdownNode,
+                    decideNewNode = decideNewNode,
+                    createNode = createNode,
+                    convertRunningToPending = convertRunningToPending,
+                    unmanagedResource = unmanagedResource,
+                    metrics = metrics,
+                    handleQueueStatMutex = handleQueueStatMutex,
+                    mainProcessSession = mainProcessSession
+                  )
+                  q.joinAsMainProcess *> q.startCounterLoops.map(_ => q)
+                }
               }
           }
         )
@@ -536,22 +511,25 @@ object QueueImpl {
                 Ref
                   .of[IO, Map[Address, QueueImpl.ProxyResult]](Map.empty)
                   .flatMap { localResults =>
-                    val q = new QueueImpl(
-                      ref = Transaction.fromRef(stateRef),
-                      fiberList = ref2,
-                      localResults = localResults,
-                      cache = cache,
-                      messenger = messenger,
-                      shutdownNode = shutdownNode,
-                      decideNewNode = decideNewNode,
-                      createNode = createNode,
-                      convertRunningToPending = convertRunningToPending,
-                      unmanagedResource = unmanagedResource,
-                      metrics = metrics,
-                      handleQueueStatMutex = handleQueueStatMutex,
-                      mainProcessSession = mainProcessSession
-                    )
-                    q.joinAsMainProcess *> q.startCounterLoops.map(_ => q)
+                    RefProxyResultStore.make.flatMap { proxyStore =>
+                      val q = new QueueImpl(
+                        ref = Transaction.fromRef(stateRef),
+                        fiberList = ref2,
+                        localResults = localResults,
+                        proxyStore = proxyStore,
+                        cache = cache,
+                        messenger = messenger,
+                        shutdownNode = shutdownNode,
+                        decideNewNode = decideNewNode,
+                        createNode = createNode,
+                        convertRunningToPending = convertRunningToPending,
+                        unmanagedResource = unmanagedResource,
+                        metrics = metrics,
+                        handleQueueStatMutex = handleQueueStatMutex,
+                        mainProcessSession = mainProcessSession
+                      )
+                      q.joinAsMainProcess *> q.startCounterLoops.map(_ => q)
+                    }
                   }
               }
             )
@@ -564,6 +542,7 @@ private[tasks] class QueueImpl(
     ref: Transaction[QueueImpl.State],
     fiberList: Ref[IO, List[FiberIO[Unit]]],
     localResults: Ref[IO, Map[Address, QueueImpl.ProxyResult]],
+    proxyStore: ProxyResultStore,
     cache: TaskResultCache,
     messenger: Messenger,
     shutdownNode: Option[tasks.elastic.ShutdownNode],
@@ -628,7 +607,11 @@ private[tasks] class QueueImpl(
   }
 
   def increment(launcher: LauncherName): IO[Unit] =
-    ref.update(_.update(Incremented(launcher)))
+    ref.incrementCounter(
+      QueueStateDiff.counterLauncherKey(launcher),
+      1L,
+      _.update(Incremented(launcher))
+    )
 
   def knownLaunchers = ref.get.map(_.knownLaunchers)
 
@@ -703,7 +686,7 @@ private[tasks] class QueueImpl(
         if (
           left.mainProcesses.isEmpty && config.clearQueueStateWhenLastMainProcessExits
         )
-          State.empty -> IO(
+          State.empty -> (proxyStore.clearAllProxyResults *> IO(
             scribe.info(
               "QueueStateCleared",
               scribe.data(
@@ -713,12 +696,11 @@ private[tasks] class QueueImpl(
                   "discarded-queued-tasks" -> left.queuedTasks.size,
                   "discarded-scheduled-tasks" -> left.scheduledTasks.size,
                   "discarded-known-launchers" -> left.knownLaunchers.size,
-                  "discarded-completed-results" -> left.completedResults.size,
                   "discarded-cumulative-requested" -> left.nodes.cumulativeRequested
                 )
               )
             )
-          )
+          ))
         else
           left -> IO(
             scribe.info(
@@ -1307,7 +1289,6 @@ private[tasks] class QueueImpl(
                 .toString,
               "had-node" -> node.isDefined,
               "session" -> session.getOrElse("none"),
-              "dropped-completed-results" -> (updated.completedResults.size - updated2.completedResults.size),
               "queued-tasks-after" -> updated2.queuedTasks.size,
               "scheduled-tasks-after" -> updated2.scheduledTasks.size,
               "running-nodes-after" -> updated2.nodes.running.size,
@@ -1317,7 +1298,13 @@ private[tasks] class QueueImpl(
           )
         )
       )
-      (updated2 -> (logIO *> shutdown))
+      val dropProxyResults =
+        if (reason.proxiesCanNoLongerPoll)
+          session.fold(IO.unit)(proxyStore.dropProxyResultsForSession)
+        else IO.unit
+      val deleteCounter =
+        ref.deleteCounter(QueueStateDiff.counterLauncherKey(launcher))
+      (updated2 -> (deleteCounter *> dropProxyResults *> logIO *> shutdown))
     }
   } *> (if (reason.shouldRequestReplacementNodes) handleQueueStatIO
         else IO.unit)
@@ -1556,19 +1543,17 @@ private[tasks] class QueueImpl(
           )
         )
 
-        val stored = proxies.foldLeft(done) { case (acc, pr) =>
-          acc.update(
-            ResultStoredForProxy(
-              pr.address,
-              ProxyResultSuccess(
-                resultWithMetadata.untypedResult,
-                retrievedFromCache = false
-              )
+        val storeResults = proxies.foldLeft(IO.unit) { case (acc, pr) =>
+          acc *> proxyStore.putProxyResult(
+            pr.address,
+            ProxyResultSuccess(
+              resultWithMetadata.untypedResult,
+              retrievedFromCache = false
             )
           )
         }
 
-        stored -> recordMetric
+        done -> (recordMetric *> storeResults)
       }
     }
     taskSuccessIO *> handleQueueStatIO
@@ -1588,23 +1573,15 @@ private[tasks] class QueueImpl(
             scribe.debug(s"ResultPolled", scribe.data("proxy", proxy.toString))
           ).as(delivered)
         case None =>
-          ref.get.flatMap { current =>
-            if (!current.completedResults.contains(proxy))
-              IO.pure(Option.empty[ProxyResult])
-            else
-              ref.flatModify { state =>
-                state.completedResults.get(proxy) match {
-                  case None => state -> IO.pure(Option.empty[ProxyResult])
-                  case Some(result) =>
-                    scribe.debug(
-                      s"ResultPolled",
-                      scribe.data("proxy", proxy.toString)
-                    )
-                    state.update(ResultDeliveredToProxy(proxy)) -> IO.pure(
-                      Some(result)
-                    )
-                }
-              }
+          proxyStore.pollProxyResult(proxy).flatMap {
+            case some @ Some(_) =>
+              IO(
+                scribe.debug(
+                  s"ResultPolled",
+                  scribe.data("proxy", proxy.toString)
+                )
+              ).as(some)
+            case None => IO.pure(Option.empty[ProxyResult])
           }
       }
 
@@ -1682,10 +1659,8 @@ private[tasks] class QueueImpl(
                 List.empty[IO[Unit]]
               )
             } else {
-              val stored = proxies.foldLeft(removed) { case (acc, pr) =>
-                acc.update(
-                  ResultStoredForProxy(pr.address, ProxyResultFailure(cause))
-                )
+              val storeResults = proxies.map { pr =>
+                proxyStore.putProxyResult(pr.address, ProxyResultFailure(cause))
               }
               scribe.error(
                 cause,
@@ -1696,10 +1671,11 @@ private[tasks] class QueueImpl(
                   "configuration tasks.resubmitFailedTask=true can resubmit automatically"
                 )
               )
-              (stored, List.empty[IO[Unit]])
+              (removed, storeResults)
             }
           }
-        updated -> IO.parSequenceN(1)(sideEffects).void
+        updated -> (IO.parSequenceN(1)(sideEffects).void *>
+          (if (known) metrics.onTaskFailed(sch.description) else IO.unit))
       }
     }
     taskFailedIO *> handleQueueStatIO

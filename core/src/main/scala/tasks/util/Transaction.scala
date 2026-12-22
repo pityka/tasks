@@ -7,6 +7,12 @@ trait Transaction[T] {
   def flatModify[B](update: T => (T, IO[B])): IO[B]
   def update(update: T => T) = flatModify(t => (update(t), IO.unit))
   def get: IO[T]
+  def incrementCounter(
+      counterKey: String,
+      delta: Long,
+      stateUpdate: T => T
+  ): IO[Unit] = update(stateUpdate)
+  def deleteCounter(counterKey: String): IO[Unit] = IO.unit
 }
 
 object Transaction {

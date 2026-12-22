@@ -101,9 +101,7 @@ class SerializableQueueStateTest extends FunSuite with Matchers {
       cumulativeRequested = 5,
       inFlightRequests = List(versionedResource)
     ),
-    enqueueTimestamps = Map(QueueImpl.project(queued) -> 7L),
-    completedCount = Map(TaskId("completed", 1) -> 11L),
-    failedCount = Map(TaskId("flaky", 2) -> 3L)
+    enqueueTimestamps = Map(QueueImpl.project(queued) -> 7L)
   )
 
   test("a populated queue state survives an encode/decode round trip") {
@@ -132,15 +130,13 @@ class SerializableQueueStateTest extends FunSuite with Matchers {
 
   test("a completed failure result round trips with message and stack trace") {
     val cause = new RuntimeException("boom")
-    val withResult = state.copy(completedResults =
-      Map(proxyAddress -> QueueImpl.ProxyResultFailure(cause))
-    )
+    val result: QueueImpl.ProxyResult = QueueImpl.ProxyResultFailure(cause)
 
-    val decoded =
-      SerializableQueueState.decode(SerializableQueueState.encode(withResult))
+    val decoded = QueueStateCodecs.decode(
+      QueueStateCodecs.encode(result)(QueueStateCodecs.proxyResultCodec)
+    )(QueueStateCodecs.proxyResultCodec)
 
-    decoded.completedResults.keySet shouldBe Set(proxyAddress)
-    decoded.completedResults(proxyAddress) match {
+    decoded match {
       case QueueImpl.ProxyResultFailure(decodedCause) =>
         decodedCause.getMessage shouldBe "boom"
         decodedCause.getStackTrace.toList should not be empty

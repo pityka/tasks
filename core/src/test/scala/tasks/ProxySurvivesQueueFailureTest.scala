@@ -13,7 +13,10 @@ import scala.concurrent.duration._
 
 import tasks.jsonitersupport._
 import tasks.queue.QueueImpl
+import tasks.queue.ProxyResultStore
+import tasks.queue.RefQueueState
 import tasks.util.Transaction
+import tasks.util.message.Address
 
 object ProxySurvivesQueueFailureTest extends TestHelpers {
 
@@ -35,34 +38,39 @@ object ProxySurvivesQueueFailureTest extends TestHelpers {
     )
   }
 
-  /* Fails a state update only when the task is already in the queue, no
-   * result is waiting to be picked up, and the update would leave the state
-   * unchanged. A poll that finds no result yet is exactly that shape, so this
-   * fails the call the proxy makes while it waits without ever touching
-   * enqueueing, scheduling or result delivery, all of which change the state.
-   */
   final class FailsIdlePolls(
-      underlying: Transaction[QueueImpl.State],
+      underlying: RefQueueState,
       failures: Ref[IO, Int]
-  ) extends Transaction[QueueImpl.State] {
+  ) extends Transaction[QueueImpl.State]
+      with ProxyResultStore {
 
     def get: IO[QueueImpl.State] = underlying.get
 
     def flatModify[B](
         update: QueueImpl.State => (QueueImpl.State, IO[B])
-    ): IO[B] =
-      underlying.get.flatMap { before =>
-        val taskIsInTheQueue =
-          before.queuedTasks.nonEmpty || before.scheduledTasks.nonEmpty
-        val noResultWaiting = before.completedResults.isEmpty
-        val wouldNotChangeAnything = update(before)._1 == before
+    ): IO[B] = underlying.flatModify(update)
 
-        if (taskIsInTheQueue && noResultWaiting && wouldNotChangeAnything)
-          failures.update(_ + 1) *> IO.raiseError[B](
-            new RuntimeException("transient queue state failure")
-          )
-        else underlying.flatModify(update)
+    def putProxyResult(
+        address: Address,
+        result: QueueImpl.ProxyResult
+    ): IO[Unit] = underlying.putProxyResult(address, result)
+
+    def pollProxyResult(
+        address: Address
+    ): IO[Option[QueueImpl.ProxyResult]] =
+      underlying.pollProxyResult(address).flatMap {
+        case None =>
+          failures.update(_ + 1) *> IO
+            .raiseError[Option[QueueImpl.ProxyResult]](
+              new RuntimeException("transient result poll failure")
+            )
+        case some => IO.pure(some)
       }
+
+    def dropProxyResultsForSession(session: String): IO[Unit] =
+      underlying.dropProxyResultsForSession(session)
+
+    def clearAllProxyResults: IO[Unit] = underlying.clearAllProxyResults
   }
 
   def run: IO[(Int, Int)] =
@@ -70,7 +78,7 @@ object ProxySurvivesQueueFailureTest extends TestHelpers {
       failures <- Ref.of[IO, Int](0)
       stateRef <- Ref.of[IO, QueueImpl.State](QueueImpl.State.empty)
       transaction = new FailsIdlePolls(
-        Transaction.fromRef(stateRef),
+        RefQueueState.fromStateRef(stateRef),
         failures
       )
       result <- withTaskSystem(

@@ -49,7 +49,7 @@ object SessionProxyGcTest extends TestHelpers {
         s3Client = Resource.pure(None),
         elasticSupport = Resource.pure(None),
         externalQueueState = Resource.pure(
-          Some(tasks.util.Transaction.fromRef(queueStateRef))
+          Some(tasks.queue.RefQueueState.fromStateRef(queueStateRef))
         )
       ) { implicit ts =>
         for {
@@ -125,7 +125,7 @@ class SessionProxyGcTestSuite extends FunSuite with Matchers {
   }
 
   test(
-    "SessionProxiesDropped removes the dead session's proxies and completed results and keeps everything else"
+    "SessionProxiesDropped removes the dead session's proxies and keeps everything else"
   ) {
     val deadProxy = proxyOf(deadSession, "dead")
     val liveProxy = proxyOf(liveSession, "live")
@@ -152,11 +152,6 @@ class SessionProxyGcTestSuite extends FunSuite with Matchers {
           ),
           List(deadProxy, liveProxy)
         )
-      ),
-      completedResults = Map(
-        deadProxy.address -> result,
-        liveProxy.address -> result,
-        untaggedProxy.address -> result
       )
     )
 
@@ -169,11 +164,6 @@ class SessionProxyGcTestSuite extends FunSuite with Matchers {
     after
       .scheduledTasks(QueueImpl.project(scheduled))
       .proxies shouldBe List(liveProxy)
-
-    after.completedResults.keySet shouldBe Set(
-      liveProxy.address,
-      untaggedProxy.address
-    )
 
     after.queuedTasks.keySet shouldBe state.queuedTasks.keySet
     after.scheduledTasks.keySet shouldBe state.scheduledTasks.keySet
@@ -190,42 +180,47 @@ class SessionProxyGcTestSuite extends FunSuite with Matchers {
       queuedTasks =
         Map(QueueImpl.project(queued) -> ((queued, List(liveProxy)))),
       knownLaunchers = Map(launcher -> None),
-      counters = Map(launcher -> 1L),
-      completedResults = Map(liveProxy.address -> result)
+      counters = Map(launcher -> 1L)
     )
 
     def afterStop(reason: QueueImpl.LauncherStopReason) =
       Ref.of[IO, QueueImpl.State](state).flatMap { stateRef =>
-        tasks.util.LocalMessenger.make
-          .flatMap { messenger =>
-            QueueImpl.fromTransaction(
-              transaction = tasks.util.Transaction.fromRef(stateRef),
-              cache = null,
-              messenger = messenger,
-              shutdownNode = None,
-              decideNewNode = None,
-              createNode = None,
-              convertRunningToPending = None,
-              unmanagedResource = ResourceAvailable.empty,
-              meterProvider =
-                org.typelevel.otel4s.metrics.MeterProvider.noop[IO],
-              mainProcessSession = None
-            )
-          }
-          .use(_.handleLauncherStopped(launcher, reason)) *> stateRef.get
+        val store = RefQueueState.fromStateRef(stateRef)
+        store.putProxyResult(liveProxy.address, result) *>
+          tasks.util.LocalMessenger.make
+            .flatMap { messenger =>
+              QueueImpl.fromTransaction(
+                transaction = store,
+                cache = null,
+                messenger = messenger,
+                shutdownNode = None,
+                decideNewNode = None,
+                createNode = None,
+                convertRunningToPending = None,
+                unmanagedResource = ResourceAvailable.empty,
+                meterProvider =
+                  org.typelevel.otel4s.metrics.MeterProvider.noop[IO],
+                mainProcessSession = None
+              )
+            }
+            .use(_.handleLauncherStopped(launcher, reason)) *>
+          stateRef.get.flatMap(st =>
+            store.pollProxyResult(liveProxy.address).map(r => (st, r))
+          )
       }
 
-    val (timedOut, selfReported) = (for {
-      a <- afterStop(QueueImpl.LauncherStopReason.TimedOutByFailureDetector)
-      b <- afterStop(QueueImpl.LauncherStopReason.SelfReportedByThisProcess)
-    } yield (a, b)).unsafeRunSync()
+    val ((timedOut, timedOutResult), (selfReported, selfReportedResult)) =
+      (for {
+        a <- afterStop(QueueImpl.LauncherStopReason.TimedOutByFailureDetector)
+        b <- afterStop(QueueImpl.LauncherStopReason.SelfReportedByThisProcess)
+      } yield (a, b)).unsafeRunSync()
 
     timedOut.queuedTasks(QueueImpl.project(queued))._2 shouldBe List(liveProxy)
-    timedOut.completedResults.keySet shouldBe Set(liveProxy.address)
+    timedOutResult shouldBe defined
     timedOut.knownLaunchers shouldBe empty
 
     selfReported.queuedTasks(QueueImpl.project(queued))._2 shouldBe empty
-    selfReported.completedResults shouldBe empty
+    selfReportedResult shouldBe empty
   }
 
   test(
@@ -259,8 +254,8 @@ class SessionProxyGcTestSuite extends FunSuite with Matchers {
       noCache = true
     )
 
-    val program = Ref.of[IO, QueueImpl.State](QueueImpl.State.empty).flatMap {
-      stateRef =>
+    val program =
+      Ref.of[IO, QueueImpl.State](QueueImpl.State.empty).flatMap { stateRef =>
         tasks.util.LocalMessenger.make
           .flatMap { messenger =>
             QueueImpl.fromTransaction(
@@ -295,7 +290,7 @@ class SessionProxyGcTestSuite extends FunSuite with Matchers {
               polled <- q.pollResult(liveProxy.address)
             } yield (dispatched, polled)
           }
-    }
+      }
 
     val (dispatched, polled) = program.unsafeRunSync()
 
@@ -309,8 +304,7 @@ class SessionProxyGcTestSuite extends FunSuite with Matchers {
 
     val state = QueueImpl.State.empty.copy(
       queuedTasks =
-        Map(QueueImpl.project(queued) -> ((queued, List(liveProxy)))),
-      completedResults = Map(liveProxy.address -> result)
+        Map(QueueImpl.project(queued) -> ((queued, List(liveProxy))))
     )
 
     state.update(QueueImpl.SessionProxiesDropped(deadSession)) shouldBe state
@@ -334,7 +328,9 @@ class SessionProxyGcTestSuite extends FunSuite with Matchers {
 
     val proxies = state.scheduledTasks.values.flatMap(_.proxies).toList
     proxies should not be empty
-    proxies.map(p => SessionId.of(p.address.value)).toSet shouldBe launcherSessions
+    proxies
+      .map(p => SessionId.of(p.address.value))
+      .toSet shouldBe launcherSessions
   }
 
 }

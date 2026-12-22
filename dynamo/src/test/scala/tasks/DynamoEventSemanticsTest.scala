@@ -36,28 +36,58 @@ class DynamoEventSemanticsTest extends FunSuite with Matchers {
       } *> t.get
     }.unsafeRunSync()
 
+  private def runWith[A](
+      body: tasks.util.Transaction[QueueImpl.State] => IO[A]
+  ): A = tx.use(body).unsafeRunSync()
+
+  private def counterKey(launcher: LauncherName): String =
+    tasks.queue.QueueStateDiff.counterLauncherKey(launcher)
+
   test("Incremented accumulates across commits") {
     val launcher = LauncherName("l-counter")
-    val state = runEvents(
-      List(
-        QueueImpl.LauncherJoined(launcher, None),
-        QueueImpl.Incremented(launcher),
-        QueueImpl.Incremented(launcher),
-        QueueImpl.Incremented(launcher)
-      )
-    )
+    val key = counterKey(launcher)
+    val state = runWith { t =>
+      t.flatModify(s =>
+        (s.update(QueueImpl.LauncherJoined(launcher, None)), IO.unit)
+      ) *>
+        t.incrementCounter(
+          key,
+          1L,
+          _.update(QueueImpl.Incremented(launcher))
+        ) *>
+        t.incrementCounter(
+          key,
+          1L,
+          _.update(QueueImpl.Incremented(launcher))
+        ) *>
+        t.incrementCounter(
+          key,
+          1L,
+          _.update(QueueImpl.Incremented(launcher))
+        ) *>
+        t.get
+    }
     state.counters.get(launcher) shouldBe Some(3L)
   }
 
   test("LauncherCrashed removes launcher and counter in one commit") {
     val launcher = LauncherName("l-crash")
-    val state = runEvents(
-      List(
-        QueueImpl.LauncherJoined(launcher, None),
-        QueueImpl.Incremented(launcher),
-        QueueImpl.LauncherCrashed(launcher)
-      )
-    )
+    val key = counterKey(launcher)
+    val state = runWith { t =>
+      t.flatModify(s =>
+        (s.update(QueueImpl.LauncherJoined(launcher, None)), IO.unit)
+      ) *>
+        t.incrementCounter(
+          key,
+          1L,
+          _.update(QueueImpl.Incremented(launcher))
+        ) *>
+        t.flatModify(s =>
+          (s.update(QueueImpl.LauncherCrashed(launcher)), IO.unit)
+        ) *>
+        t.deleteCounter(key) *>
+        t.get
+    }
     state.knownLaunchers.get(launcher) shouldBe None
     state.counters.get(launcher) shouldBe None
   }
@@ -165,19 +195,31 @@ class DynamoEventSemanticsTest extends FunSuite with Matchers {
     scheduled.proxies.toSet shouldBe Set(proxyA, proxyB)
   }
 
-  test("ResultStoredForProxy then ResultDeliveredToProxy drops the entry") {
+  test("putProxyResult then pollProxyResult delivers once and then drops it") {
     val address = Address("p-store")
     val result = QueueImpl.ProxyResultSuccess(
       SchedulerFixtures.untypedResult(),
       retrievedFromCache = false
     )
-    val state = runEvents(
-      List(
-        QueueImpl.ResultStoredForProxy(address, result),
-        QueueImpl.ResultDeliveredToProxy(address)
-      )
-    )
-    state.completedResults shouldBe empty
+    val (first, second) = tx
+      .use {
+        case store: tasks.queue.ProxyResultStore =>
+          for {
+            _ <- store.putProxyResult(address, result)
+            a <- store.pollProxyResult(address)
+            b <- store.pollProxyResult(address)
+          } yield (a, b)
+        case _ =>
+          IO.pure(
+            (
+              Option.empty[QueueImpl.ProxyResult],
+              Option.empty[QueueImpl.ProxyResult]
+            )
+          )
+      }
+      .unsafeRunSync()
+    first shouldBe defined
+    second shouldBe empty
   }
 
   test("MainProcessJoined and MainProcessLeft maintain the set") {
@@ -232,14 +274,24 @@ class DynamoEventSemanticsTest extends FunSuite with Matchers {
 
   test("MainProcessLeft with clear enabled empties non-task state") {
     val launcher = LauncherName("l-last")
-    val state = runEvents(
-      List(
-        QueueImpl.MainProcessJoined("only"),
-        QueueImpl.LauncherJoined(launcher, None),
-        QueueImpl.Incremented(launcher),
-        QueueImpl.MainProcessLeft("only")
-      )
-    )
+    val key = counterKey(launcher)
+    val state = runWith { t =>
+      t.flatModify(s =>
+        (s.update(QueueImpl.MainProcessJoined("only")), IO.unit)
+      ) *>
+        t.flatModify(s =>
+          (s.update(QueueImpl.LauncherJoined(launcher, None)), IO.unit)
+        ) *>
+        t.incrementCounter(
+          key,
+          1L,
+          _.update(QueueImpl.Incremented(launcher))
+        ) *>
+        t.flatModify(s =>
+          (s.update(QueueImpl.MainProcessLeft("only")), IO.unit)
+        ) *>
+        t.get
+    }
     state.mainProcesses shouldBe empty
     state.knownLaunchers should not be empty
     state.counters.get(launcher) shouldBe Some(1L)

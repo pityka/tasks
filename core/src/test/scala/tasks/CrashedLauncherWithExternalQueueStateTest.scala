@@ -79,7 +79,7 @@ object CrashedLauncherWithExternalQueueStateTest extends TestHelpers {
               s3Client = Resource.pure(None),
               elasticSupport = Resource.pure(Some(elasticSupport)),
               externalQueueState = Resource.pure(
-                Some(tasks.util.Transaction.fromRef(queueStateRef))
+                Some(tasks.queue.RefQueueState.fromStateRef(queueStateRef))
               )
             ) { implicit ts =>
               import scala.concurrent.ExecutionContext.Implicits.global

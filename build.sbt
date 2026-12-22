@@ -176,6 +176,12 @@ lazy val core = project
   .settings(stableBinarySettings)
   .settings(
     mimaBinaryIssueFilters ++= Seq(
+      ProblemFilters.exclude[ReversedMissingMethodProblem](
+        "tasks.util.Transaction.incrementCounter"
+      ),
+      ProblemFilters.exclude[ReversedMissingMethodProblem](
+        "tasks.util.Transaction.deleteCounter"
+      ),
       ProblemFilters.exclude[DirectMissingMethodProblem](
         "tasks.util.message.MessageData#AskForWork.this"
       ),
@@ -262,6 +268,90 @@ lazy val core = project
       ),
       ProblemFilters.exclude[IncompatibleMethTypeProblem](
         "tasks.elastic.NodeRegistryState#NodeRequested.apply"
+      ),
+      ProblemFilters.exclude[MissingClassProblem](
+        "tasks.queue.QueueImpl$ResultDeliveredToProxy"
+      ),
+      ProblemFilters.exclude[MissingClassProblem](
+        "tasks.queue.QueueImpl$ResultDeliveredToProxy$"
+      ),
+      ProblemFilters.exclude[MissingClassProblem](
+        "tasks.queue.QueueImpl$ResultStoredForProxy"
+      ),
+      ProblemFilters.exclude[MissingClassProblem](
+        "tasks.queue.QueueImpl$ResultStoredForProxy$"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#Diff.this"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#Diff.resultChunkOps"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#Diff.copy"
+      ),
+      ProblemFilters.exclude[IncompatibleResultTypeProblem](
+        "tasks.queue.QueueStateDiff#Diff.copy$default$2"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#Diff.copy$default$3"
+      ),
+      ProblemFilters.exclude[IncompatibleResultTypeProblem](
+        "tasks.queue.QueueStateDiff#Diff._2"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#Diff._3"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#Diff.apply"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.this"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.counters"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.completedCount"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.failedCount"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.copy"
+      ),
+      ProblemFilters.exclude[IncompatibleResultTypeProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.copy$default$2"
+      ),
+      ProblemFilters.exclude[IncompatibleResultTypeProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.copy$default$3"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.copy$default$4"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.copy$default$5"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.copy$default$6"
+      ),
+      ProblemFilters.exclude[IncompatibleResultTypeProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields._2"
+      ),
+      ProblemFilters.exclude[IncompatibleResultTypeProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields._3"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields._4"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields._5"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields._6"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "tasks.queue.QueueStateDiff#ResourcesFields.apply"
       )
     )
   )

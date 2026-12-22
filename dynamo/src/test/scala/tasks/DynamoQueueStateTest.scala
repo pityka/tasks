@@ -106,11 +106,8 @@ class DynamoQueueStateTest extends FunSuite with Matchers {
       if (calls.get == 1) {
         val resources = DynamoDiff.encodeResources(
           knownLaunchers = Map(LauncherName("competitor") -> None),
-          counters = Map.empty,
           nodes = NodeRegistryState.State.empty,
           mainProcesses = Set.empty,
-          completedCount = Map.empty,
-          failedCount = Map.empty,
           ver = 1L
         )
         client.setItem(
@@ -257,11 +254,8 @@ class DynamoQueueStateTest extends FunSuite with Matchers {
       if (calls.get == 1) {
         val resources = DynamoDiff.encodeResources(
           knownLaunchers = Map(LauncherName("race") -> None),
-          counters = Map.empty,
           nodes = NodeRegistryState.State.empty,
           mainProcesses = Set.empty,
-          completedCount = Map.empty,
-          failedCount = Map.empty,
           ver = 1L
         )
         client.setItem(
@@ -339,21 +333,13 @@ class DynamoQueueStateTest extends FunSuite with Matchers {
     val schQ = SchedulerFixtures.scheduleTask("task-rt-q", "hash-q")
     val schS = SchedulerFixtures.scheduleTask("task-rt-s", "hash-s")
     val proxy = Proxy(Address("p-rt"))
-    val address = Address("p-stored")
-    val result =
-      QueueImpl.ProxyResultSuccess(
-        SchedulerFixtures.untypedResult(),
-        retrievedFromCache = false
-      )
 
     val events: List[QueueImpl.Event] = List(
       QueueImpl.MainProcessJoined("session-1"),
       QueueImpl.LauncherJoined(launcher, None),
-      QueueImpl.Incremented(launcher),
       QueueImpl.Enqueued(schQ, List(proxy), 0L),
       QueueImpl.Enqueued(schS, List(proxy), 0L),
       QueueImpl.TaskScheduled(schS, launcher, allocated, Some("rack-A"), 0L),
-      QueueImpl.ResultStoredForProxy(address, result),
       QueueImpl.NodeEvent(
         NodeRegistryState.NodeRequested(
           SchedulerFixtures.versionedResourceAvailable()
@@ -365,7 +351,11 @@ class DynamoQueueStateTest extends FunSuite with Matchers {
       .use { tx =>
         events.foldLeft(IO.unit) { (acc, event) =>
           acc *> tx.flatModify(state => (state.update(event), IO.unit))
-        } *> tx.get
+        } *> tx.incrementCounter(
+          tasks.queue.QueueStateDiff.counterLauncherKey(launcher),
+          1L,
+          _.update(QueueImpl.Incremented(launcher))
+        ) *> tx.get
       }
       .unsafeRunSync()
 
@@ -379,7 +369,6 @@ class DynamoQueueStateTest extends FunSuite with Matchers {
       schS.description
     )
     finalState.scheduledTasks.values.head.placementValue shouldBe Some("rack-A")
-    finalState.completedResults.keySet shouldBe Set(address)
     finalState.nodes.cumulativeRequested shouldBe 1
   }
 

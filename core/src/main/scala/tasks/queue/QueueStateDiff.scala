@@ -14,6 +14,18 @@ private[tasks] object QueueStateDiff {
   val StatusQueued: String = "Q"
   val StatusScheduled: String = "S"
 
+  private[tasks] val CounterLauncherPrefix: String = "launcher#"
+
+  private[tasks] def counterLauncherKey(launcher: LauncherName): String =
+    CounterLauncherPrefix + launcher.name
+
+  private[tasks] def parseCounterLauncherKey(
+      key: String
+  ): Option[LauncherName] =
+    if (key.startsWith(CounterLauncherPrefix))
+      Some(LauncherName(key.substring(CounterLauncherPrefix.length)))
+    else None
+
   private val ChunkIndexWidth: Int = 6
   private[queue] val ChunkSeparator: String = "#"
 
@@ -29,20 +41,16 @@ private[tasks] object QueueStateDiff {
 
   case class ResourcesFields(
       knownLaunchers: Map[LauncherName, Option[Node]],
-      counters: Map[LauncherName, Long],
       nodes: NodeRegistryState.State,
-      mainProcesses: Set[String],
-      completedCount: Map[TaskId, Long],
-      failedCount: Map[TaskId, Long]
+      mainProcesses: Set[String]
   )
 
   final case class Diff(
       taskOps: List[TransactionalStateDiff.Op[TaskItemFields]],
-      resultChunkOps: List[TransactionalStateDiff.Op[Array[Byte]]],
       resourcesChange: Option[TransactionalStateDiff.Op[ResourcesFields]]
   ) {
     def isEmpty: Boolean =
-      taskOps.isEmpty && resultChunkOps.isEmpty && resourcesChange.isEmpty
+      taskOps.isEmpty && resourcesChange.isEmpty
   }
 
   private val chunkIndexFormat: String = "%0" + ChunkIndexWidth + "d"
@@ -130,16 +138,13 @@ private[tasks] object QueueStateDiff {
   private[queue] def resourcesOf(state: State): ResourcesFields =
     ResourcesFields(
       knownLaunchers = state.knownLaunchers,
-      counters = state.counters,
       nodes = state.nodes,
-      mainProcesses = state.mainProcesses,
-      completedCount = state.completedCount,
-      failedCount = state.failedCount
+      mainProcesses = state.mainProcesses
     )
 
   private[queue] def assembleState(
       taskMap: Map[String, (ScheduleTask, TaskItemFields, Long)],
-      completedResults: Map[Address, ProxyResult],
+      counters: Map[LauncherName, Long],
       resources: ResourcesFields
   ): State = {
     val queuedTasks = taskMap.values
@@ -170,13 +175,10 @@ private[tasks] object QueueStateDiff {
       queuedTasks = queuedTasks,
       scheduledTasks = scheduledTasks,
       knownLaunchers = resources.knownLaunchers,
-      counters = resources.counters,
+      counters = counters,
       nodes = resources.nodes,
-      completedResults = completedResults,
       mainProcesses = resources.mainProcesses,
-      enqueueTimestamps = enqueueTimestamps,
-      completedCount = resources.completedCount,
-      failedCount = resources.failedCount
+      enqueueTimestamps = enqueueTimestamps
     )
   }
 
@@ -184,26 +186,13 @@ private[tasks] object QueueStateDiff {
       oldState: State,
       newState: State,
       baseTaskVersions: Map[String, Long],
-      baseResultChunkVersions: Map[String, Long],
       baseResourcesVersion: Long,
-      resourcesSingletonKey: String,
-      chunkPayloadBytes: Int
+      resourcesSingletonKey: String
   ): Diff = {
     val taskOps = TransactionalStateDiff.diffCollection(
       oldItems = taskItemsOf(oldState),
       newItems = taskItemsOf(newState),
       baseVersions = baseTaskVersions
-    )
-
-    val oldChunks =
-      completedResultChunks(oldState.completedResults, chunkPayloadBytes)
-    val newChunks =
-      completedResultChunks(newState.completedResults, chunkPayloadBytes)
-    val resultChunkOps = TransactionalStateDiff.diffCollection(
-      oldItems = oldChunks,
-      newItems = newChunks,
-      baseVersions = baseResultChunkVersions,
-      equal = (a: Array[Byte], b: Array[Byte]) => java.util.Arrays.equals(a, b)
     )
 
     val resourcesChange = TransactionalStateDiff.diffSingleton(
@@ -213,7 +202,7 @@ private[tasks] object QueueStateDiff {
       baseVersion = baseResourcesVersion
     )
 
-    Diff(taskOps, resultChunkOps, resourcesChange)
+    Diff(taskOps, resourcesChange)
   }
 
   private[queue] def taskDescriptionForProxy(

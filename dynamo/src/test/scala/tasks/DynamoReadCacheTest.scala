@@ -16,8 +16,6 @@ class DynamoReadCacheTest extends FunSuite with Matchers {
 
   private val tableName = "cache-table"
 
-  // Each load does two Query calls (tasks partition + results partition) plus
-  // one GetItem for the resources singleton.
   private val queriesPerLoad = 2
   private val getItemsPerLoad = 1
 

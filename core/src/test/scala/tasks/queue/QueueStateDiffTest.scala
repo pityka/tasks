@@ -48,10 +48,8 @@ class QueueStateDiffTest extends FunSuite with Matchers {
       oldState = State.empty,
       newState = State.empty,
       baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L,
-      resourcesSingletonKey = "singleton",
-      chunkPayloadBytes = 300 * 1024
+      resourcesSingletonKey = "singleton"
     )
     d.isEmpty shouldBe true
   }
@@ -65,13 +63,10 @@ class QueueStateDiffTest extends FunSuite with Matchers {
       oldState = State.empty,
       newState = newState,
       baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 7L,
-      resourcesSingletonKey = "singleton",
-      chunkPayloadBytes = 300 * 1024
+      resourcesSingletonKey = "singleton"
     )
     d.taskOps shouldBe empty
-    d.resultChunkOps shouldBe empty
     d.resourcesChange shouldBe defined
     d.resourcesChange.get match {
       case TransactionalStateDiff.Update(key, _, baseVer) =>
@@ -89,15 +84,12 @@ class QueueStateDiffTest extends FunSuite with Matchers {
       oldState = State.empty,
       newState = newState,
       baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L,
-      resourcesSingletonKey = "singleton",
-      chunkPayloadBytes = 300 * 1024
+      resourcesSingletonKey = "singleton"
     )
     d.taskOps.size shouldBe 1
     d.taskOps.head shouldBe a[TransactionalStateDiff.Insert[_]]
     d.taskOps.head.key shouldBe sch.description.hash
-    d.resultChunkOps shouldBe empty
   }
 
   test(
@@ -110,10 +102,8 @@ class QueueStateDiffTest extends FunSuite with Matchers {
       oldState = oldState,
       newState = State.empty,
       baseTaskVersions = Map(sch.description.hash -> 5L),
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L,
-      resourcesSingletonKey = "singleton",
-      chunkPayloadBytes = 300 * 1024
+      resourcesSingletonKey = "singleton"
     )
     d.taskOps shouldBe List(
       TransactionalStateDiff.Delete(sch.description.hash, 5L)
@@ -132,10 +122,8 @@ class QueueStateDiffTest extends FunSuite with Matchers {
       oldState = oldState,
       newState = newState,
       baseTaskVersions = Map(sch.description.hash -> 9L),
-      baseResultChunkVersions = Map.empty,
       baseResourcesVersion = 0L,
-      resourcesSingletonKey = "singleton",
-      chunkPayloadBytes = 300 * 1024
+      resourcesSingletonKey = "singleton"
     )
     d.taskOps.size shouldBe 1
     d.taskOps.head match {
@@ -163,19 +151,10 @@ class QueueStateDiffTest extends FunSuite with Matchers {
     )
     val result: ProxyResult =
       QueueImpl.ProxyResultFailure(new RuntimeException(big))
-    val newState =
-      State.empty.update(QueueImpl.ResultStoredForProxy(address, result))
 
-    val d = QueueStateDiff.diff(
-      oldState = State.empty,
-      newState = newState,
-      baseTaskVersions = Map.empty,
-      baseResultChunkVersions = Map.empty,
-      baseResourcesVersion = 0L,
-      resourcesSingletonKey = "singleton",
-      chunkPayloadBytes = payloadBytes
-    )
-    val keys = d.resultChunkOps.map(_.key).toSet
+    val chunks =
+      QueueStateDiff.completedResultChunks(Map(address -> result), payloadBytes)
+    val keys = chunks.keySet
     keys.size should be > 1
     all(keys) should startWith(address.value + QueueStateDiff.ChunkSeparator)
   }
@@ -199,7 +178,7 @@ class QueueStateDiffTest extends FunSuite with Matchers {
     }
     val roundTripped = QueueStateDiff.assembleState(
       taskMap = taskMap,
-      completedResults = Map.empty,
+      counters = state.counters,
       resources = QueueStateDiff.resourcesOf(state)
     )
     roundTripped shouldBe state

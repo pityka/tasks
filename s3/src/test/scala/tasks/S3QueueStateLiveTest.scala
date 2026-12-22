@@ -57,7 +57,8 @@ class S3QueueStateLiveTest extends FunSuite with Matchers {
             DeleteObjectRequest.builder().bucket(bucket).key(k).build()
           )
         )
-      ).attempt.void
+      ).attempt
+        .void
     )
   }
 
@@ -75,7 +76,7 @@ class S3QueueStateLiveTest extends FunSuite with Matchers {
       }
     }
 
-  test("a >400KB state commits to a single object and reads back") {
+  test("per-proxy results larger than 400KB round-trip through the mailbox") {
     assume(liveEnabled)
     val bucket = bucketOption.getOrElse(cancel("S3_BUCKET must be set"))
 
@@ -83,23 +84,24 @@ class S3QueueStateLiveTest extends FunSuite with Matchers {
     val entries = (0 until 64).toList.map { k =>
       val bytes = new Array[Byte](16 * 1024)
       random.nextBytes(bytes)
-      QueueImpl.ResultStoredForProxy(
-        Address(s"proxy-$k"),
-        QueueImpl.ProxyResultFailure(
-          new RuntimeException(java.util.Base64.getEncoder.encodeToString(bytes))
-        )
-      )
+      Address(s"proxy-$k") -> (QueueImpl.ProxyResultFailure(
+        new RuntimeException(java.util.Base64.getEncoder.encodeToString(bytes))
+      ): QueueImpl.ProxyResult)
     }
 
-    val readBack = transactionResource(bucket)
-      .use { tx =>
-        tx.flatModify(state =>
-          (entries.foldLeft(state)((s, e) => s.update(e)), IO.unit)
-        ) *> tx.get
+    val polled = transactionResource(bucket)
+      .use {
+        case store: tasks.queue.ProxyResultStore =>
+          entries.foldLeft(IO.unit) { case (acc, (addr, result)) =>
+            acc *> store.putProxyResult(addr, result)
+          } *> IO.parSequenceN(1)(
+            entries.map { case (addr, _) => store.pollProxyResult(addr) }
+          )
+        case _ => IO.pure(List.empty[Option[QueueImpl.ProxyResult]])
       }
       .unsafeRunSync()
 
-    readBack.completedResults.keySet shouldBe entries.map(_.proxy).toSet
+    polled.flatten.size shouldBe entries.size
   }
 
   test("concurrent writers all commit with no lost updates") {

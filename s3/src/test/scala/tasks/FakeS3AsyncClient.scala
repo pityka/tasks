@@ -18,16 +18,18 @@ import software.amazon.awssdk.services.s3.model.DeleteObjectRequest
 import software.amazon.awssdk.services.s3.model.DeleteObjectResponse
 import software.amazon.awssdk.services.s3.model.GetObjectRequest
 import software.amazon.awssdk.services.s3.model.GetObjectResponse
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.PutObjectResponse
 import software.amazon.awssdk.services.s3.model.S3Exception
+import software.amazon.awssdk.services.s3.model.S3Object
 
 final class FakeS3AsyncClient(
     initial: Map[String, (String, Array[Byte])] =
       Map.empty[String, (String, Array[Byte])],
-    val beforePut: AtomicReference[() => Unit] =
-      new AtomicReference(() => ())
+    val beforePut: AtomicReference[() => Unit] = new AtomicReference(() => ())
 ) extends S3AsyncClient {
 
   private val keyStore: AtomicReference[Map[String, (String, Array[Byte])]] =
@@ -47,6 +49,23 @@ final class FakeS3AsyncClient(
 
   def removeStored(key: String): Unit =
     keyStore.updateAndGet(_ - key)
+
+  def keys: Set[String] = keyStore.get.keySet
+
+  override def listObjectsV2(
+      request: ListObjectsV2Request
+  ): CompletableFuture[ListObjectsV2Response] = {
+    val prefix = Option(request.prefix()).getOrElse("")
+    val matching = keyStore.get.keys.filter(_.startsWith(prefix)).toList.sorted
+    val objects = matching.map(k => S3Object.builder().key(k).build())
+    CompletableFuture.completedFuture(
+      ListObjectsV2Response
+        .builder()
+        .contents(objects.asJava)
+        .isTruncated(false)
+        .build()
+    )
+  }
 
   def serviceName(): String = "s3"
 
