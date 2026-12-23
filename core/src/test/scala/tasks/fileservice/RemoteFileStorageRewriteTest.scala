@@ -34,7 +34,9 @@ class RemoteFileStorageRewriteTest extends AnyFunSuite with Matchers {
     rw(c)(Uri("s3://bucket/key")) shouldBe Uri("s3://bucket/key")
   }
 
-  test("RemoteUriRewrite applies the longest matching prefix and may change scheme") {
+  test(
+    "RemoteUriRewrite applies the longest matching prefix and may change scheme"
+  ) {
     val c = configWith(
       "tasks.fileservice.remote.uriRewrite = [ { from = \"file:///data/\", to = \"s3://newbucket/root/\" }, { from = \"file:///data/old/\", to = \"s3://newbucket/moved/\" } ]"
     )
@@ -47,7 +49,9 @@ class RemoteFileStorageRewriteTest extends AnyFunSuite with Matchers {
     rw(c)(Uri("https://host/p")) shouldBe Uri("https://host/p")
   }
 
-  test("a recorded RemoteFilePath serializes its logical uri regardless of config") {
+  test(
+    "a recorded RemoteFilePath serializes its logical uri regardless of config"
+  ) {
     import com.github.plokhotnyuk.jsoniter_scala.core._
     val handle: FilePath = RemoteFilePath(Uri("file:///data/old/x.bam"))
     val serialized = new String(writeToArray(handle), "UTF-8")
@@ -71,7 +75,9 @@ class RemoteFileStorageRewriteTest extends AnyFunSuite with Matchers {
     size shouldBe 11L
     storage.contains(recorded, size, hash).unsafeRunSync() shouldBe true
     storage.contains(recorded, size, hash + 1).unsafeRunSync() shouldBe false
-    storage.uri(recorded) shouldBe Uri("file://" + tmpDir.toString + "/moved.txt")
+    storage.uri(recorded) shouldBe Uri(
+      "file://" + tmpDir.toString + "/moved.txt"
+    )
   }
 
   test("a cross scheme rewrite verifies by size only") {

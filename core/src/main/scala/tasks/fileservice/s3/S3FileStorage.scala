@@ -184,8 +184,21 @@ private[tasks] class S3Storage(
 
     Stream.force(length.map { length =>
       if (length > config.s3MultipartThreshold)
-        s3.readFileMultipart(bucket = bucketName, key = assembledPath, partSize = config.s3DownloadPartSizeMB, multiPartConcurrency = config.s3DownloadParallelism, fromOffset = fromOffset, retries = config.s3RetryMaxAttempts)
-      else s3.readFile(bucket = bucketName, key = assembledPath, fromOffset = fromOffset, retries = config.s3RetryMaxAttempts)
+        s3.readFileMultipart(
+          bucket = bucketName,
+          key = assembledPath,
+          partSize = config.s3DownloadPartSizeMB,
+          multiPartConcurrency = config.s3DownloadParallelism,
+          fromOffset = fromOffset,
+          retries = config.s3RetryMaxAttempts
+        )
+      else
+        s3.readFile(
+          bucket = bucketName,
+          key = assembledPath,
+          fromOffset = fromOffset,
+          retries = config.s3RetryMaxAttempts
+        )
     })
 
   }
@@ -211,8 +224,21 @@ private[tasks] class S3Storage(
             val (size1, _) = getLengthAndHash(metadata)
             val source =
               if (size1 > config.s3MultipartThreshold)
-                s3.readFileMultipart(bucket = bucketName, key = assembledPath, partSize = config.s3DownloadPartSizeMB, multiPartConcurrency = config.s3DownloadParallelism, fromOffset = 0L, retries = config.s3RetryMaxAttempts)
-              else s3.readFile(bucket = bucketName, key = assembledPath, fromOffset = 0L, retries = config.s3RetryMaxAttempts)
+                s3.readFileMultipart(
+                  bucket = bucketName,
+                  key = assembledPath,
+                  partSize = config.s3DownloadPartSizeMB,
+                  multiPartConcurrency = config.s3DownloadParallelism,
+                  fromOffset = 0L,
+                  retries = config.s3RetryMaxAttempts
+                )
+              else
+                s3.readFile(
+                  bucket = bucketName,
+                  key = assembledPath,
+                  fromOffset = 0L,
+                  retries = config.s3RetryMaxAttempts
+                )
 
             source
               .through(

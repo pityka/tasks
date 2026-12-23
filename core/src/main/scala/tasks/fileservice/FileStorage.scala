@@ -47,7 +47,9 @@ private[tasks] object FileStorage {
   }
 }
 
-private[tasks] final case class RemoteUriRewrite(rules: List[(String, String)]) {
+private[tasks] final case class RemoteUriRewrite(
+    rules: List[(String, String)]
+) {
   private val sorted = rules.sortBy { case (from, _) => -from.length }
   def apply(original: Uri): Uri =
     sorted.find { case (from, _) => original.uri.startsWith(from) } match {
@@ -112,7 +114,9 @@ private[tasks] class RemoteFileStorage(implicit
     tasks.util.retryIO(s"lookup remote file $path")(
       getSizeAndHash(path)
         .map { case (size1, hash1) =>
-          size < 0 || (size1 === size && (schemeChanged(path) || config.skipContentHashVerificationAfterCache || hash === hash1))
+          size < 0 || (size1 === size && (schemeChanged(
+            path
+          ) || config.skipContentHashVerificationAfterCache || hash === hash1))
         },
       4
     )(scribe.Logger[RemoteFileStorage])
