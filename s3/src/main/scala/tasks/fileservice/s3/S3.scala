@@ -31,6 +31,8 @@ import software.amazon.awssdk.core.async.{
 import software.amazon.awssdk.services.s3.model._
 
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import scala.collection.immutable.ArraySeq
 import scala.collection.immutable.ArraySeq.unsafeWrapArray
 import software.amazon.awssdk.services.s3.S3AsyncClient
@@ -443,7 +445,7 @@ private[tasks] class S3(
       (Chunk[Byte], PartId),
       (UploadPartResponse, PartId, PartLength)
     ] =
-      _.parEvalMap(multiPartConcurrency) { case (c, i) =>
+      _.parEvalMapUnordered(multiPartConcurrency) { case (c, i) =>
         io(
           s3.uploadPart(
             UploadPartRequest
@@ -478,7 +480,8 @@ private[tasks] class S3(
             )
 
           }
-        case tags =>
+        case unsortedTags =>
+          val tags = unsortedTags.sortBy(_._2)
           val parts = tags.map { case (t, i, _) =>
             CompletedPart.builder().partNumber(i.toInt).eTag(t.eTag()).build()
           }.asJava
@@ -519,7 +522,7 @@ private[tasks] class S3(
           in.through(S3.growingChunks(initialChunkBytes))
             .through(uploadPart(uploadId))
             .fold[List[(UploadPartResponse, PartId, PartLength)]](List.empty)(
-              _ :+ _
+              (acc, part) => part :: acc
             )
             .through(completeUpload(uploadId))
             .handleErrorWith(ex =>
@@ -634,61 +637,132 @@ private[tasks] class S3(
   ): fs2.Stream[IO, Byte] = {
     val chunkSizeBytes = partSize.toLong * 1048576L
 
-    def downloadPart(offset: Long, expectedLength: Long): IO[Chunk[Byte]] =
-      tasks.util.retryIO(s"s3 read part $bucket/$key @$offset")(
-        io(
-          s3.getObject(
-            GetObjectRequest
-              .builder()
-              .range(
-                s"bytes=$offset-${offset + chunkSizeBytes - 1}"
-              )
-              .bucket(bucket)
-              .key(key)
-              .build(),
-            AsyncResponseTransformer.toBytes[GetObjectResponse]
-          )
-        ).flatMap { resp =>
-          IO.interruptible {
-            Chunk.ByteBuffer(resp.asByteBuffer())
-          }
-        }.flatMap { chunk =>
-          if (chunk.size.toLong != expectedLength)
-            IO.raiseError(
-              new RuntimeException(
-                s"S3: part length mismatch for $bucket/$key @$offset. Expected $expectedLength got ${chunk.size}."
-              )
-            )
-          else IO.pure(chunk)
-        },
-        retries
-      )(scribe.Logger[S3])
-
     fs2.Stream
-      .eval(
-        getObjectMetadata(bucket, key).flatMap {
-          case None =>
-            IO.raiseError(
-              new RuntimeException(s"S3: File does not exist $bucket/$key")
-            )
-          case Some(meta) => IO.pure(meta.contentLength)
-        }
-      )
+      .eval(existingContentLength(bucket, key))
       .flatMap { totalSize =>
-        val offsets =
-          Iterator
-            .iterate(fromOffset)(_ + chunkSizeBytes)
-            .takeWhile(_ < totalSize)
-            .toList
-
         fs2.Stream
-          .emits(offsets)
+          .emits(partOffsets(fromOffset, chunkSizeBytes, totalSize))
           .covary[IO]
           .parEvalMap(multiPartConcurrency)(offset =>
-            downloadPart(offset, math.min(chunkSizeBytes, totalSize - offset))
+            downloadPart(
+              bucket,
+              key,
+              offset,
+              chunkSizeBytes,
+              math.min(chunkSizeBytes, totalSize - offset),
+              retries
+            ).map(Chunk.ByteBuffer(_))
           )
           .unchunks
       }
 
   }
+
+  override def downloadFileMultipart(
+      bucket: String,
+      key: String,
+      partSize: Int,
+      multiPartConcurrency: Int,
+      retries: Int,
+      target: java.nio.file.Path
+  ): IO[Unit] = {
+    val chunkSizeBytes = partSize.toLong * 1048576L
+
+    existingContentLength(bucket, key).flatMap { totalSize =>
+      Resource
+        .fromAutoCloseable(
+          IO.blocking(
+            FileChannel.open(
+              target,
+              StandardOpenOption.CREATE,
+              StandardOpenOption.WRITE,
+              StandardOpenOption.TRUNCATE_EXISTING
+            )
+          )
+        )
+        .use { channel =>
+          fs2.Stream
+            .emits(partOffsets(0L, chunkSizeBytes, totalSize))
+            .covary[IO]
+            .parEvalMapUnordered(multiPartConcurrency) { offset =>
+              downloadPart(
+                bucket,
+                key,
+                offset,
+                chunkSizeBytes,
+                math.min(chunkSizeBytes, totalSize - offset),
+                retries
+              ).flatMap(buffer =>
+                IO.blocking(writeFullyAt(channel, buffer, offset))
+              )
+            }
+            .compile
+            .drain
+        }
+    }
+  }
+
+  private def writeFullyAt(
+      channel: FileChannel,
+      buffer: ByteBuffer,
+      offset: Long
+  ): Unit = {
+    var position = offset
+    while (buffer.hasRemaining) {
+      position += channel.write(buffer, position).toLong
+    }
+  }
+
+  private def partOffsets(
+      fromOffset: Long,
+      chunkSizeBytes: Long,
+      totalSize: Long
+  ): List[Long] =
+    Iterator
+      .iterate(fromOffset)(_ + chunkSizeBytes)
+      .takeWhile(_ < totalSize)
+      .toList
+
+  private def existingContentLength(bucket: String, key: String): IO[Long] =
+    getObjectMetadata(bucket, key).flatMap {
+      case None =>
+        IO.raiseError(
+          new RuntimeException(s"S3: File does not exist $bucket/$key")
+        )
+      case Some(meta) => IO.pure(meta.contentLength)
+    }
+
+  private def downloadPart(
+      bucket: String,
+      key: String,
+      offset: Long,
+      chunkSizeBytes: Long,
+      expectedLength: Long,
+      retries: Int
+  ): IO[ByteBuffer] =
+    tasks.util.retryIO(s"s3 read part $bucket/$key @$offset")(
+      io(
+        s3.getObject(
+          GetObjectRequest
+            .builder()
+            .range(
+              s"bytes=$offset-${offset + chunkSizeBytes - 1}"
+            )
+            .bucket(bucket)
+            .key(key)
+            .build(),
+          AsyncResponseTransformer.toBytes[GetObjectResponse]
+        )
+      ).flatMap { resp =>
+        val buffer = resp.asByteBuffer()
+        if (buffer.remaining.toLong != expectedLength)
+          IO.raiseError(
+            new RuntimeException(
+              s"S3: part length mismatch for $bucket/$key @$offset. Expected $expectedLength got ${buffer.remaining}."
+            )
+          )
+        else IO.pure(buffer)
+      },
+      retries
+    )(scribe.Logger[S3])
 }

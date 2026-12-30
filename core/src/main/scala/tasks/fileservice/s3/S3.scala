@@ -75,6 +75,21 @@ trait S3Client {
   ): fs2.Stream[IO, Byte] =
     readFileMultipart(bucket, key, partSize, multiPartConcurrency, fromOffset)
 
+  def downloadFileMultipart(
+      bucket: String,
+      key: String,
+      partSize: Int,
+      multiPartConcurrency: Int,
+      retries: Int,
+      target: java.nio.file.Path
+  ): IO[Unit] =
+    readFileMultipart(bucket, key, partSize, multiPartConcurrency, 0L, retries)
+      .through(
+        fs2.io.file.Files[IO].writeAll(fs2.io.file.Path.fromNioPath(target))
+      )
+      .compile
+      .drain
+
   def readFile(
       bucket: String,
       key: String,

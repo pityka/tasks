@@ -209,19 +209,20 @@ private[tasks] class S3Storage(
             )
           case Some(metadata) =>
             val (size1, _) = getLengthAndHash(metadata)
-            val source =
+            val download =
               if (size1 > config.s3MultipartThreshold)
-                s3.readFileMultipart(bucket = bucketName, key = assembledPath, partSize = config.s3DownloadPartSizeMB, multiPartConcurrency = config.s3DownloadParallelism, fromOffset = 0L, retries = config.s3RetryMaxAttempts)
-              else s3.readFile(bucket = bucketName, key = assembledPath, fromOffset = 0L, retries = config.s3RetryMaxAttempts)
+                s3.downloadFileMultipart(bucket = bucketName, key = assembledPath, partSize = config.s3DownloadPartSizeMB, multiPartConcurrency = config.s3DownloadParallelism, retries = config.s3RetryMaxAttempts, target = file.toPath())
+              else
+                s3.readFile(bucket = bucketName, key = assembledPath, fromOffset = 0L, retries = config.s3RetryMaxAttempts)
+                  .through(
+                    fs2.io.file
+                      .Files[IO]
+                      .writeAll(fs2.io.file.Path.fromNioPath(file.toPath()))
+                  )
+                  .compile
+                  .drain
 
-            source
-              .through(
-                fs2.io.file
-                  .Files[IO]
-                  .writeAll(fs2.io.file.Path.fromNioPath(file.toPath()))
-              )
-              .compile
-              .drain
+            download
               .map { _ =>
                 if (size1 !== file.length)
                   throw new RuntimeException(
