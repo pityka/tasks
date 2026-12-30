@@ -352,6 +352,12 @@ lazy val core = project
       ),
       ProblemFilters.exclude[DirectMissingMethodProblem](
         "tasks.queue.QueueStateDiff#ResourcesFields.apply"
+      ),
+      ProblemFilters.exclude[MissingTypesProblem](
+        "tasks.queue.QueueStateDiff$Diff$"
+      ),
+      ProblemFilters.exclude[MissingTypesProblem](
+        "tasks.queue.QueueStateDiff$ResourcesFields$"
       )
     )
   )
