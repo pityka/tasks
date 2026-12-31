@@ -91,6 +91,21 @@ object Postgres {
 
     private val resultsTable: String = table + "results"
 
+    private val sessionLock: cats.effect.std.Mutex[IO] =
+      cats.effect.std.Mutex.in[SyncIO, IO].unsafeRunSync()
+
+    private def exclusive[A](io: IO[A]): IO[A] = sessionLock.lock.surround(io)
+
+    private def serializationRetryBackoff(attempt: Int): IO[Unit] =
+      IO(scala.util.Random.nextInt(10)).flatMap { jitterMillis =>
+        IO.sleep(
+          scala.concurrent.duration.FiniteDuration(
+            math.min(1000L, 10L << math.min(attempt, 7)) + jitterMillis,
+            java.util.concurrent.TimeUnit.MILLISECONDS
+          )
+        )
+      }
+
     override def flatModify[B](update: State => (State, IO[B])): IO[B] = {
       val tx = session
         .transaction(
@@ -98,35 +113,37 @@ object Postgres {
           TransactionAccessMode.ReadWrite
         )
         .use { _ =>
-          val io = get.flatMap { state =>
+          readState.flatMap { state =>
             val (updated, sideEffect) = update(state)
-            val str = new String(
-              SerializableQueueState.encode(updated),
-              java.nio.charset.StandardCharsets.UTF_8
-            )
-            val command =
-              Command(s"UPDATE $table SET value = $$1", Origin.unknown, text)
-            session.prepare(command).flatMap(_.execute(str)).map { _ =>
-              sideEffect
+            if (updated == state) IO.pure(sideEffect)
+            else {
+              val str = new String(
+                SerializableQueueState.encode(updated),
+                java.nio.charset.StandardCharsets.UTF_8
+              )
+              val command =
+                Command(s"UPDATE $table SET value = $$1", Origin.unknown, text)
+              session.prepare(command).flatMap(_.execute(str)).map { _ =>
+                sideEffect
+              }
             }
           }
-          io
         }
-      def loop: IO[IO[B]] = tx.recoverWith {
+      def loop(attempt: Int): IO[IO[B]] = exclusive(tx).recoverWith {
         case SqlState.SerializationFailure(_) =>
           IO(
             scribe.info(
               s"Transaction failed to commit due to serialization failure (an other transaction in process). Try again."
             )
-          ) *> loop
+          ) *> serializationRetryBackoff(attempt) *> loop(attempt + 1)
       }
 
       IO.uncancelable { poll =>
-        poll(loop).flatten
+        poll(loop(0)).flatten
       }
     }
 
-    override def get: IO[State] = {
+    private def readState: IO[State] = {
       val query = Query(
         s"SELECT value FROM $table limit 1",
         Origin.unknown,
@@ -139,6 +156,8 @@ object Postgres {
         case Some(raw) => SerializableQueueState.decode(raw)
       }
     }
+
+    override def get: IO[State] = exclusive(readState)
 
     override def putProxyResult(
         address: tasks.util.message.Address,
@@ -154,7 +173,9 @@ object Postgres {
         Origin.unknown,
         text ~ text
       )
-      session.prepare(command).flatMap(_.execute((address.value, value))).void
+      exclusive(
+        session.prepare(command).flatMap(_.execute((address.value, value))).void
+      )
     }
 
     override def pollProxyResult(
@@ -166,7 +187,7 @@ object Postgres {
         text,
         text
       )
-      session.prepare(selectQuery).flatMap(_.option(address.value)).flatMap {
+      exclusive(session.prepare(selectQuery).flatMap(_.option(address.value)).flatMap {
         case None => IO.pure(Option.empty[QueueImpl.ProxyResult])
         case Some(value) =>
           val deleteCommand = Command(
@@ -184,7 +205,7 @@ object Postgres {
                 )(QueueStateCodecs.proxyResultCodec)
               ): Option[QueueImpl.ProxyResult])
             )
-      }
+      })
     }
 
     override def dropProxyResultsForSession(sessionId: String): IO[Unit] = {
@@ -194,7 +215,7 @@ object Postgres {
         Void.codec,
         text
       )
-      session.execute(selectAll).flatMap { addresses =>
+      exclusive(session.execute(selectAll).flatMap { addresses =>
         val toDelete =
           addresses.filter(a => tasks.util.SessionId.belongsTo(a, sessionId))
         val deleteCommand = Command(
@@ -205,19 +226,21 @@ object Postgres {
         session.prepare(deleteCommand).flatMap { pc =>
           toDelete.foldLeft(IO.unit)((acc, a) => acc *> pc.execute(a).void)
         }
-      }
+      })
     }
 
     override def clearAllProxyResults: IO[Unit] =
-      session
-        .execute(
-          Command(
-            s"DELETE FROM $resultsTable",
-            Origin.unknown,
-            Void.codec
+      exclusive(
+        session
+          .execute(
+            Command(
+              s"DELETE FROM $resultsTable",
+              Origin.unknown,
+              Void.codec
+            )
           )
-        )
-        .void
+          .void
+      )
 
   }
 

@@ -175,4 +175,48 @@ class PostgresSuite extends FunSuite with Matchers {
       .unsafeRunSync()
   }
 
+  test("postgres concurrent flatmodify on one session") {
+    tasks.queue.Postgres
+      .makeTransaction(
+        table = "table2",
+        host = "localhost",
+        port = 5432,
+        user = "postgres",
+        database = "postgres",
+        password = Some("mysecretpassword")
+      )
+      .use { tx =>
+        val names = (1 to 20).toList.map(i => LauncherName(s"L$i"))
+        tx.flatModify(_ => State.empty -> IO.unit) *>
+          IO.parTraverseN(20)(names) { name =>
+            tx.flatModify(old =>
+              old.update(QueueImpl.LauncherJoined(name, None)) -> IO.unit
+            ) *> tx.get
+          } *> tx.get.map(state =>
+            state.knownLaunchers.keySet shouldBe names.toSet
+          )
+      }
+      .unsafeRunSync()
+  }
+
+  test("postgres flatmodify with an unchanged state runs the side effect") {
+    tasks.queue.Postgres
+      .makeTransaction(
+        table = "table3",
+        host = "localhost",
+        port = 5432,
+        user = "postgres",
+        database = "postgres",
+        password = Some("mysecretpassword")
+      )
+      .use { tx =>
+        Ref.of[IO, Boolean](false).flatMap { ran =>
+          tx.flatModify(_ => State.empty -> IO.unit) *>
+            tx.flatModify(old => old -> ran.set(true)) *>
+            ran.get.map(_ shouldBe true)
+        }
+      }
+      .unsafeRunSync()
+  }
+
 }
