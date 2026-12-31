@@ -15,7 +15,11 @@ package object upicklesupport {
 
       def apply(b: Array[Byte]) =
         scala.util
-          .Try(upickle.default.read[A](new String(b)))
+          .Try(
+            upickle.default.read[A](
+              new String(b, java.nio.charset.StandardCharsets.UTF_8)
+            )
+          )
           .toEither
           .left
           .map(_.toString)
