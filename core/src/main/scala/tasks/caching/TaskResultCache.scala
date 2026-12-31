@@ -104,7 +104,8 @@ private[tasks] class TaskResultCache(
             .map {
               case (accessibility, false) =>
                 val inaccessibleFiles =
-                  (files zip accessibility).filterNot(_._2)
+                  ((files ++ mutableFiles).map(_._1) zip accessibility)
+                    .filterNot(_._2)
                 scribe.warn(
                   s"Checking. Got something, but failed to verify after cache. Inaccessible files: ${inaccessibleFiles.size} : ${inaccessibleFiles
                       .mkString(", ")}",
