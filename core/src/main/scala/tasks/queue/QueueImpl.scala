@@ -622,7 +622,7 @@ private[tasks] class QueueImpl(
         if (launchers.isEmpty)
           IO.sleep(config.launcherActorHeartBeatInterval)
         else
-          IO.parSequenceN(1)(launchers.map { launcher =>
+          IO.parSequenceN(launchers.size)(launchers.map { launcher =>
             IO(
               scribe.debug(
                 s"Query counter",
