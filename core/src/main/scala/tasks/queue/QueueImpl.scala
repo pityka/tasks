@@ -1134,7 +1134,19 @@ private[tasks] class QueueImpl(
                   )
                   IO.uncancelable { poll =>
                     poll(
-                      createNode.requestOneNewJobFromJobScheduler(request)
+                      createNode
+                        .requestOneNewJobFromJobScheduler(request)
+                        .handleError { e =>
+                          scribe.warn(
+                            e,
+                            "NodeRequestRaised",
+                            scribe.data(
+                              "explain",
+                              "The node request raised an error instead of returning Left. It is handled as a failed request and its pre-committed in-flight slot is released."
+                            )
+                          )
+                          Left(e.toString)
+                        }
                     ).flatMap {
                       case Left(e) =>
                         logNodeRequestFailedRateLimited(e) *> recordFailure
