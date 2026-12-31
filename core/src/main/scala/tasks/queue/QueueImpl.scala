@@ -260,13 +260,17 @@ object QueueImpl {
 
         case ProxyAddedToScheduledMessage(sch, newProxies) =>
           val scheduled = scheduledTasks(project(sch))
+          val waitingProxies =
+            if (scheduled.resultDelivered) newProxies.distinct
+            else (newProxies ::: scheduled.proxies).distinct
           copy(
             scheduledTasks = scheduledTasks
               .updated(
                 project(sch),
                 scheduled.copy(
                   sch = sch,
-                  proxies = (newProxies ::: scheduled.proxies).distinct
+                  proxies = waitingProxies,
+                  resultDelivered = false
                 )
               )
           )
