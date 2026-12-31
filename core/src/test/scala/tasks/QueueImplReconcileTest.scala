@@ -101,6 +101,52 @@ class QueueImplReconcileTestSuite extends FunSuite with Matchers {
     reconciled.queuedTasks shouldBe empty
   }
 
+  private val lateProxy = Proxy(Address("proxy-2"))
+
+  private def deliveredWithRunningCopy =
+    QueueImpl.State.empty.copy(
+      scheduledTasks = Map(
+        projection -> QueueImpl.ScheduledTask(
+          sch = sch,
+          dispatches = List(QueueImpl.Dispatch(otherLauncher, allocated, None)),
+          proxies = List(Proxy(Address("proxy-1"))),
+          placementValue = None,
+          resultDelivered = true
+        )
+      )
+    )
+
+  test("a proxy added after the result was delivered waits for a running copy") {
+    val updated = deliveredWithRunningCopy.update(
+      QueueImpl.ProxyAddedToScheduledMessage(sch, List(lateProxy))
+    )
+
+    updated.scheduledTasks(projection).resultDelivered shouldBe false
+    updated.proxiesOf(sch) shouldBe List(lateProxy)
+  }
+
+  test("an enqueue after the result was delivered waits for a running copy") {
+    val updated = deliveredWithRunningCopy.update(
+      QueueImpl.Enqueued(sch, List(lateProxy), 0L)
+    )
+
+    updated.scheduledTasks(projection).resultDelivered shouldBe false
+    updated.proxiesOf(sch) shouldBe List(lateProxy)
+    updated.queuedTasks shouldBe empty
+  }
+
+  test("a proxy added before the result is delivered joins the waiting proxies") {
+    val updated = scheduledState(None).update(
+      QueueImpl.ProxyAddedToScheduledMessage(sch, List(lateProxy))
+    )
+
+    updated.scheduledTasks(projection).resultDelivered shouldBe false
+    updated.proxiesOf(sch).toSet shouldBe Set(
+      lateProxy,
+      Proxy(Address("proxy-1"))
+    )
+  }
+
   test("a dispatch from an old snapshot without a timestamp is past grace") {
     val reconciled = scheduledState(None).reconcileRunning(
       launcher = launcher,

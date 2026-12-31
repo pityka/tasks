@@ -88,4 +88,59 @@ class CheckContentEqualityTestSuite
     }).unsafeRunSync()
   }
 
+  private def freshFolder(name: String) = {
+    val t = TempFile.createTempFile(name)
+    t.delete
+    assert(t.mkdir)
+    t
+  }
+
+  private def reimportReplaces(first: Array[Byte], second: Array[Byte]) = {
+    val folder = freshFolder("lengthtest")
+    val fs = new FolderFileStorage(folder)
+    val source1 = TempFile.createTempFile(".src1")
+    writeBinaryToFile(source1, first)
+    val source2 = TempFile.createTempFile(".src2")
+    writeBinaryToFile(source2, second)
+    val proposed = ProposedManagedFilePath(Vector("test", "file.txt"))
+
+    (for {
+      _ <- fs.importFile(source1, proposed, canMove = false)
+      imported <- fs.importFile(source2, proposed, canMove = false)
+      stored = new java.io.File(
+        folder,
+        "test" + java.io.File.separator + "file.txt"
+      )
+      storedMatches <- fs.contains(imported._3, imported._1, imported._2)
+    } yield {
+      stored.length shouldBe second.length.toLong
+      storedMatches shouldBe true
+      new java.io.File(
+        folder,
+        "test" + java.io.File.separator + "file.txt.old.0"
+      ).exists shouldBe true
+    }).unsafeRunSync()
+  }
+
+  test("re-importing a non-empty file over an empty file replaces it") {
+    reimportReplaces(Array.emptyByteArray, "content".getBytes)
+  }
+
+  test("re-importing a longer file over its prefix replaces it") {
+    val prefix = Array.fill[Byte](65536)(7.toByte)
+    reimportReplaces(prefix, prefix ++ "tail".getBytes)
+  }
+
+  test("a path that resolves outside of the storage folder is rejected") {
+    val folder = freshFolder("escapetest")
+    val fs = new FolderFileStorage(folder)
+    val source = TempFile.createTempFile(".src")
+    writeBinaryToFile(source, "x".getBytes)
+    val proposed = ProposedManagedFilePath(Vector("..", "escaped.txt"))
+    an[IllegalArgumentException] should be thrownBy fs
+      .importFile(source, proposed, canMove = false)
+      .unsafeRunSync()
+    new java.io.File(folder.getParentFile, "escaped.txt").exists shouldBe false
+  }
+
 }

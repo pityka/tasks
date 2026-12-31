@@ -37,6 +37,23 @@ object InputSpillTest {
       IO.pure(BigOut(in.xs))
     }
 
+  val blockerStarted = new java.util.concurrent.CountDownLatch(1)
+  val blockerRelease = new java.util.concurrent.CountDownLatch(1)
+
+  val blockerTask: TaskDefinition[In, Out] =
+    Task[In, Out]("input-spill-blocker", 1) { _ => _ =>
+      IO.blocking {
+        blockerStarted.countDown()
+        blockerRelease.await()
+        Out(0)
+      }
+    }
+
+  val missingSpillTask: TaskDefinition[In, Out] =
+    Task[In, Out]("input-spill-missing", 1) { in => _ =>
+      IO.pure(Out(in.xs.sum))
+    }
+
   val bcExecutions = new java.util.concurrent.atomic.AtomicInteger(0)
 
   val bcEchoTask: TaskDefinition[In, BigOut] =
@@ -91,6 +108,66 @@ tasks.fileservice.storageURI=$storageURI
       sumTask(input)(ResourceRequest(1, 500))
     }.unsafeRunSync()
     spilledHit shouldBe Right(Out(input.xs.sum))
+  }
+
+  test(
+    "a spilled input that cannot be read fails the task and releases the launcher resources"
+  ) {
+    import scala.concurrent.duration._
+    import scala.jdk.CollectionConverters._
+
+    val tmp = tasks.util.TempFile.createTempFile(".temp")
+    tmp.delete
+    val storage = tmp.getAbsolutePath
+    val input = In((1 to 1000).toList)
+
+    def spillFiles: List[java.nio.file.Path] =
+      if (!tmp.exists) Nil
+      else {
+        val walk = java.nio.file.Files.walk(tmp.toPath)
+        try
+          walk.iterator.asScala.toList.filter { p =>
+            val name = p.getFileName.toString
+            name.startsWith("__meta__input__") && !name.endsWith(".history")
+          }
+        finally walk.close()
+      }
+
+    def deleteNewSpillWhenWritten(
+        existing: Set[java.nio.file.Path]
+    ): IO[Unit] =
+      IO.blocking(spillFiles.filterNot(existing.contains)).flatMap {
+        case Nil => IO.sleep(50.millis) >> deleteNewSpillWhenWritten(existing)
+        case files =>
+          IO.blocking(files.foreach(java.nio.file.Files.delete))
+      }
+
+    val cfg = ConfigFactory.parseString(
+      s"""
+tasks.cache.enabled = false
+tasks.disableRemoting = true
+hosts.numCPU = 1
+tasks.maxInlinePayloadBytes = 1
+tasks.fileservice.storageURI=$storage
+"""
+    )
+
+    val result = withTaskSystem(Some(cfg)) { implicit ts =>
+      for {
+        blocker <- blockerTask(In(Nil))(ResourceRequest(1, 500)).start
+        _ <- IO.blocking(blockerStarted.await())
+        existing <- IO.blocking(spillFiles.toSet)
+        failing <- missingSpillTask(input)(ResourceRequest(1, 500)).attempt.start
+        _ <- deleteNewSpillWhenWritten(existing).timeout(30.seconds)
+        _ <- IO(blockerRelease.countDown())
+        _ <- blocker.joinWithNever
+        failed <- failing.joinWithNever.timeout(30.seconds)
+        after <- sumTask(In(List(1, 2)))(ResourceRequest(1, 500))
+          .timeout(30.seconds)
+      } yield (failed.isLeft, after)
+    }.unsafeRunSync()
+
+    result shouldBe Right((true, Out(3)))
   }
 
   test("a task output larger than maxInlinePayloadBytes spills and round-trips") {

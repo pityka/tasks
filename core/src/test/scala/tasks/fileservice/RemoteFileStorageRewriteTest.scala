@@ -100,6 +100,39 @@ class RemoteFileStorageRewriteTest extends AnyFunSuite with Matchers {
     storage.contains(recorded, 123L, 987654321).unsafeRunSync() shouldBe true
   }
 
+  test("contains returns false for a missing local remote file") {
+    implicit val c: TasksConfig = configWith("")
+    implicit val sh: StreamHelper = plainStream
+    val storage = new RemoteFileStorage
+    val missing = java.io.File.createTempFile("missing", ".txt")
+    missing.delete()
+    val recorded = RemoteFilePath(Uri("file://" + missing.getAbsolutePath))
+    storage.contains(recorded, 11L, 0).unsafeRunSync() shouldBe false
+    storage.contains(recorded, -1L, 0).unsafeRunSync() shouldBe false
+  }
+
+  test("contains returns false for a missing s3 or http remote file") {
+    val stub = new StreamHelper(
+      s3Client = None,
+      httpClient = None,
+      s3DownloadPartSizeMB = 1,
+      s3DownloadParallelism = 64,
+      s3MultipartThreshold = 1024L * 1024 * 10,
+      s3DownloadRetries = 0
+    ) {
+      override def getContentLengthAndETag(
+          uri: Uri
+      ): IO[(Option[Long], Option[String])] =
+        IO.pure((None, None))
+    }
+    implicit val c: TasksConfig = configWith("")
+    implicit val sh: StreamHelper = stub
+    val storage = new RemoteFileStorage
+    storage
+      .contains(RemoteFilePath(Uri("s3://bucket/gone")), 5L, 0)
+      .unsafeRunSync() shouldBe false
+  }
+
   test("a same scheme rewrite keeps content hash verification") {
     val stub = new StreamHelper(
       s3Client = None,
