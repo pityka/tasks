@@ -216,6 +216,7 @@ object DynamoQueueState {
         )
       )
       .void
+      .recover { case _: ResourceInUseException => () }
 
     val waitActive: IO[Unit] = {
       def loop: IO[Unit] =
@@ -431,11 +432,31 @@ object DynamoQueueState {
         .void
         .attempt
         .flatMap {
-          case Right(_)                              => IO.pure(Right(()))
-          case Left(e: TransactionCanceledException) => IO.pure(Left(e))
-          case Left(e)                               => IO.raiseError(e)
+          case Right(_) => IO.pure(Right(()))
+          case Left(e: TransactionCanceledException)
+              if isRetryableCancellation(e) =>
+            IO.pure(Left(e))
+          case Left(e) => IO.raiseError(e)
         }
     }
+
+    private val retryableCancellationCodes = Set(
+      "None",
+      "ConditionalCheckFailed",
+      "TransactionConflict",
+      "ProvisionedThroughputExceeded",
+      "ThrottlingError"
+    )
+
+    private def isRetryableCancellation(
+        e: TransactionCanceledException
+    ): Boolean =
+      !e.hasCancellationReasons || e
+        .cancellationReasons()
+        .asScala
+        .forall(reason =>
+          retryableCancellationCodes.contains(reason.code())
+        )
 
     override def flatModify[B](update: State => (State, IO[B])): IO[B] = {
       def commit(attempt: Int): IO[IO[B]] =

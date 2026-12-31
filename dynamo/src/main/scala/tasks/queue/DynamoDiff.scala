@@ -257,6 +257,23 @@ private[tasks] object DynamoDiff {
     TransactWriteItem.builder().delete(del).build()
   }
 
+  private def deleteCounterItem(
+      table: String,
+      launcher: LauncherName
+  ): TransactWriteItem = {
+    val del = Delete
+      .builder()
+      .tableName(table)
+      .key(
+        Map(
+          Attr.Pk -> s(DynamoQueueState.CountersPartitionKey),
+          Attr.Sk -> s(QueueStateDiff.counterLauncherKey(launcher))
+        ).asJava
+      )
+      .build()
+    TransactWriteItem.builder().delete(del).build()
+  }
+
   private def putResources(
       table: String,
       resources: ResourcesFields,
@@ -360,7 +377,16 @@ private[tasks] object DynamoDiff {
         TransactionalStateDiff.WriteUnit(List(item), bytes)
       }
 
-    val units = taskUnits
+    val counterUnits
+        : List[TransactionalStateDiff.WriteUnit[TransactWriteItem]] =
+      (oldState.counters.keySet -- newState.counters.keySet).toList
+        .sortBy(_.name)
+        .map { launcher =>
+          val item = deleteCounterItem(table, launcher)
+          TransactionalStateDiff.WriteUnit(List(item), estimateOpBytes(item))
+        }
+
+    val units = taskUnits ++ counterUnits
 
     val dataChunks: List[List[TransactWriteItem]] =
       if (units.isEmpty) Nil
