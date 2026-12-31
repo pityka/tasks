@@ -293,19 +293,35 @@ private[tasks] class FolderFileStorage(val basePath: File)(implicit
     }
   }
 
-  private def assemblePath(path: ManagedFilePath): File = {
-    new File(
-      basePath.getAbsolutePath + File.separator + path.pathElements
-        .mkString(File.separator)
-    )
+  private val normalizedBasePath =
+    basePath.toPath.toAbsolutePath.normalize
+
+  private def requireInsideBasePath(file: File): File = {
+    val normalized = file.toPath.toAbsolutePath.normalize
+    if (
+      normalized.startsWith(normalizedBasePath) && normalized != normalizedBasePath
+    ) file
+    else
+      throw new IllegalArgumentException(
+        s"Path $file resolves outside of storage folder $basePath"
+      )
   }
 
-  private def assemblePath(path: ManagedFilePath, str: String): File = {
-    new File(
-      basePath.getAbsolutePath + File.separator + path.pathElements
-        .mkString(File.separator) + str
+  private def assemblePath(path: ManagedFilePath): File =
+    requireInsideBasePath(
+      new File(
+        basePath.getAbsolutePath + File.separator + path.pathElements
+          .mkString(File.separator)
+      )
     )
-  }
+
+  private def assemblePath(path: ManagedFilePath, str: String): File =
+    requireInsideBasePath(
+      new File(
+        basePath.getAbsolutePath + File.separator + path.pathElements
+          .mkString(File.separator) + str
+      )
+    )
 
   def sink(
       path: ProposedManagedFilePath
@@ -335,13 +351,18 @@ private[tasks] class FolderFileStorage(val basePath: File)(implicit
         .Files[IO]
         .readAll(fs2.io.file.Path.fromNioPath(file2.toPath))
 
-      s1.chunks
-        .zip(s2.chunks)
-        .map { case (c1, c2) => c1.equals(c2) }
-        .takeThrough(identity)
-        .compile
-        .last
-        .map(_.getOrElse(true))
+      val lengthMatch = IO.interruptible(file1.length === file2.length)
+
+      lengthMatch.flatMap { lengthMatch =>
+        if (!lengthMatch) IO.pure(false)
+        else
+          s1.chunks
+            .zipAll(s2.chunks)(fs2.Chunk.empty[Byte], fs2.Chunk.empty[Byte])
+            .map { case (c1, c2) => c1.equals(c2) }
+            .forall(identity)
+            .compile
+            .lastOrError
+      }
 
     } else {
       val a1 = FolderFileStorage.getContentHashOfFile(

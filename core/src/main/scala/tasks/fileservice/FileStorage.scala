@@ -76,43 +76,52 @@ private[tasks] class RemoteFileStorage(implicit
   ): Stream[IO, Byte] =
     streamHelper.createStream(uri(path), fromOffset)
 
-  def getSizeAndHash(path: RemoteFilePath): IO[(Long, Int)] = {
+  private def getSizeAndHashIfExists(
+      path: RemoteFilePath
+  ): IO[Option[(Long, Int)]] = {
     val resolved = resolve(path)
     resolved.scheme match {
       case "file" => {
         val file = new File(resolved.path)
-        FileStorage
-          .getContentHash(
-            fs2.io.file
-              .Files[IO]
-              .readAll(fs2.io.file.Path.fromNioPath(file.toPath))
-          )
-          .flatMap { hash =>
-            val length = IO(file.length())
-            length.map { length =>
-              (length, hash)
-            }
-          }
+        IO.blocking(file.canRead).flatMap { canRead =>
+          if (!canRead) IO.pure(None)
+          else
+            FileStorage
+              .getContentHash(
+                fs2.io.file
+                  .Files[IO]
+                  .readAll(fs2.io.file.Path.fromNioPath(file.toPath))
+              )
+              .flatMap { hash =>
+                IO.blocking(file.length()).map { length =>
+                  Some((length, hash))
+                }
+              }
+        }
       }
       case "s3" | "http" | "https" =>
         streamHelper
           .getContentLengthAndETag(resolved)
           .map { case (size, etag) =>
-            (
-              size.getOrElse(
-                throw new RuntimeException(s"Size can't retrieved for $path")
-              ),
-              etag.map(_.hashCode).getOrElse(-1)
-            )
+            size.map(size => (size, etag.map(_.hashCode).getOrElse(-1)))
           }
     }
   }
 
+  def getSizeAndHash(path: RemoteFilePath): IO[(Long, Int)] =
+    getSizeAndHashIfExists(path).map {
+      case Some(sizeAndHash) => sizeAndHash
+      case None =>
+        throw new RuntimeException(s"Size can't retrieved for $path")
+    }
+
   def contains(path: RemoteFilePath, size: Long, hash: Int): IO[Boolean] =
     tasks.util.retryIO(s"lookup remote file $path")(
-      getSizeAndHash(path)
-        .map { case (size1, hash1) =>
-          size < 0 || (size1 === size && (schemeChanged(path) || config.skipContentHashVerificationAfterCache || hash === hash1))
+      getSizeAndHashIfExists(path)
+        .map {
+          case None => false
+          case Some((size1, hash1)) =>
+            size < 0 || (size1 === size && (schemeChanged(path) || config.skipContentHashVerificationAfterCache || hash === hash1))
         },
       4
     )(scribe.Logger[RemoteFileStorage])
