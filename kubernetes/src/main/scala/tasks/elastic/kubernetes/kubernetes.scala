@@ -204,41 +204,16 @@ class K8SCreateNode(
                         ),
                         EnvVar(
                           name = k8sConfig.cpuLimitEnvVar,
-                          valueFrom = Some(
-                            EnvVarSource(
-                              resourceFieldRef = Some(
-                                ResourceFieldSelector(
-                                  containerName = Some("tasks-worker"),
-                                  resource = "limits.cpu"
-                                )
-                              )
-                            )
-                          )
+                          value = Some(userCPURequest.toString)
                         ),
                         EnvVar(
                           name = k8sConfig.ramLimitEnvVar,
-                          valueFrom = Some(
-                            EnvVarSource(
-                              resourceFieldRef = Some(
-                                ResourceFieldSelector(
-                                  containerName = Some("tasks-worker"),
-                                  resource = "limits.memory"
-                                )
-                              )
-                            )
-                          )
+                          value = Some((userRamRequest.toLong * 1000000L).toString)
                         ),
                         EnvVar(
                           name = k8sConfig.scratchLimitEnvVar,
-                          valueFrom = Some(
-                            EnvVarSource(
-                              resourceFieldRef = Some(
-                                ResourceFieldSelector(
-                                  containerName = Some("tasks-worker"),
-                                  resource = "limits.ephemeral-storage"
-                                )
-                              )
-                            )
+                          value = Some(
+                            (requestSize.scratch.toLong * 1000000L).toString
                           )
                         )
                       )
@@ -280,18 +255,28 @@ class K8SCreateNode(
         k8s.pods
           .namespace(k8sConfig.namespace)
           .create(resource)
-          .map { status =>
-            scribe.info(s"Pod create status = $status of node $jobName")
+          .attempt
+          .map {
+            case Right(status) if status.isSuccess =>
+              scribe.info(s"Pod create status = $status of node $jobName")
 
-            val available = ResourceAvailable(
-              cpu = userCPURequest,
-              memory = userRamRequest,
-              scratch = requestSize.scratch,
-              gpu = 0 until requestSize.gpu toList,
-              image = Some(imageName)
-            )
+              val available = ResourceAvailable(
+                cpu = userCPURequest,
+                memory = userRamRequest,
+                scratch = requestSize.scratch,
+                gpu = 0 until requestSize.gpu toList,
+                image = Some(imageName)
+              )
 
-            Right((PendingJobId(jobName), available))
+              Right((PendingJobId(jobName), available))
+            case Right(status) =>
+              scribe.error(
+                s"Pod create failed with status = $status of node $jobName"
+              )
+              Left(s"Pod create failed with status $status")
+            case Left(error) =>
+              scribe.error(error, s"Pod create raised for node $jobName")
+              Left(s"Pod create raised: ${error.getMessage}")
           }
 
     }
