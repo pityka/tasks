@@ -274,12 +274,7 @@ private[tasks] object SharedFileHelper {
   ): IO[SharedFile] = {
 
     val s = sink(name)
-    val sharedFile = stream.through(s).compile.last.map(_.get)
-
-    for {
-      sf <- sharedFile
-      _ <- saveHistory(sf, historyContext)
-    } yield sf
+    stream.through(s).compile.last.map(_.get)
   }
 
   def createFromFolder(parallelism: Int)(callback: File => List[File])(implicit
