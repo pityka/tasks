@@ -39,6 +39,14 @@ object SecureShellConfig {
 
 object SecureShellElasticSupport {
 
+  private[tasks] def environmentPrefix(
+      environment: Map[String, String]
+  ): String =
+    environment.toList.map { case (key, value) =>
+      val quotedValue = "'" + value.replace("'", "'\\''") + "'"
+      s"export $key=$quotedValue; "
+    }.mkString
+
   private object SSHShutdownCommand extends RemoteShutdownCommand {
     def apply(contextName: String, processId: ProcessId): List[String] =
       List(
@@ -58,11 +66,7 @@ object SecureShellElasticSupport {
         allocated: ResourceAllocated,
         script: String
     ): List[String] = {
-      val scriptWithEnv = s"${config.environment.toList
-          .map { case (k, v) =>
-            s"$k=$v"
-          }
-          .mkString("\n")} $script"
+      val scriptWithEnv = environmentPrefix(config.environment) + script
       List(
         "ssh",
         context,
