@@ -187,25 +187,27 @@ object Postgres {
         text,
         text
       )
-      exclusive(session.prepare(selectQuery).flatMap(_.option(address.value)).flatMap {
-        case None => IO.pure(Option.empty[QueueImpl.ProxyResult])
-        case Some(value) =>
-          val deleteCommand = Command(
-            s"DELETE FROM $resultsTable WHERE address = $$1",
-            Origin.unknown,
-            text
-          )
-          session
-            .prepare(deleteCommand)
-            .flatMap(_.execute(address.value))
-            .as(
-              (Some(
-                QueueStateCodecs.decode(
-                  value.getBytes(java.nio.charset.StandardCharsets.UTF_8)
-                )(QueueStateCodecs.proxyResultCodec)
-              ): Option[QueueImpl.ProxyResult])
+      exclusive(
+        session.prepare(selectQuery).flatMap(_.option(address.value)).flatMap {
+          case None => IO.pure(Option.empty[QueueImpl.ProxyResult])
+          case Some(value) =>
+            val deleteCommand = Command(
+              s"DELETE FROM $resultsTable WHERE address = $$1",
+              Origin.unknown,
+              text
             )
-      })
+            session
+              .prepare(deleteCommand)
+              .flatMap(_.execute(address.value))
+              .as(
+                (Some(
+                  QueueStateCodecs.decode(
+                    value.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                  )(QueueStateCodecs.proxyResultCodec)
+                ): Option[QueueImpl.ProxyResult])
+              )
+        }
+      )
     }
 
     override def dropProxyResultsForSession(sessionId: String): IO[Unit] = {

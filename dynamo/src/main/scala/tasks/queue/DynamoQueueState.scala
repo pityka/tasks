@@ -454,9 +454,7 @@ object DynamoQueueState {
       !e.hasCancellationReasons || e
         .cancellationReasons()
         .asScala
-        .forall(reason =>
-          retryableCancellationCodes.contains(reason.code())
-        )
+        .forall(reason => retryableCancellationCodes.contains(reason.code()))
 
     override def flatModify[B](update: State => (State, IO[B])): IO[B] = {
       def commit(attempt: Int): IO[IO[B]] =
