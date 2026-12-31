@@ -97,18 +97,20 @@ private[tasks] final class QueueActorBehavior(
   def derive(): QueueActor = QueueActor(address)
 
   def receive = (stopQueue) =>
-    handlers(stopQueue).andThen((handled: IO[Unit]) => handled.handleErrorWith { e =>
-      IO(
-        scribe.error(
-          e,
-          "QueueMessageHandlingFailed",
-          scribe.data(
-            "explain",
-            "Handling of one queue message failed. The error is logged and the queue keeps processing the following messages."
+    handlers(stopQueue).andThen((handled: IO[Unit]) =>
+      handled.handleErrorWith { e =>
+        IO(
+          scribe.error(
+            e,
+            "QueueMessageHandlingFailed",
+            scribe.data(
+              "explain",
+              "Handling of one queue message failed. The error is logged and the queue keeps processing the following messages."
+            )
           )
         )
-      )
-    })
+      }
+    )
 
   private val handlers: ReceiveIO = (_) => {
     case Message(sch: ScheduleTask, _, _) =>

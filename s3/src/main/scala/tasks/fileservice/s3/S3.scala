@@ -274,7 +274,7 @@ object S3 {
   //   - parts numbered 1..10000
   //   - each part >= 5 MiB (except the last)
   //   - each part <= 5 GiB
-  //   - object <= 5 TiB  
+  //   - object <= 5 TiB
   private[s3] val maxPartSizeBytes: Int = 1900000000
   private[s3] val partSizeDoublingInterval: Int = 800
 
@@ -625,7 +625,14 @@ private[tasks] class S3(
       multiPartConcurrency: Int,
       fromOffset: Long
   ): fs2.Stream[IO, Byte] =
-    readFileMultipart(bucket, key, partSize, multiPartConcurrency, fromOffset, 0)
+    readFileMultipart(
+      bucket,
+      key,
+      partSize,
+      multiPartConcurrency,
+      fromOffset,
+      0
+    )
 
   override def readFileMultipart(
       bucket: String,

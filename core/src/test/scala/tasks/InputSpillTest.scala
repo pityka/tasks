@@ -79,7 +79,9 @@ tasks.fileservice.storageURI=$storageURI
 """
     )
 
-  test("a task input larger than maxInlinePayloadBytes spills and round-trips") {
+  test(
+    "a task input larger than maxInlinePayloadBytes spills and round-trips"
+  ) {
     val tmp = tasks.util.TempFile.createTempFile(".temp")
     tmp.delete
     val storage = tmp.getAbsolutePath
@@ -157,7 +159,9 @@ tasks.fileservice.storageURI=$storage
         blocker <- blockerTask(In(Nil))(ResourceRequest(1, 500)).start
         _ <- IO.blocking(blockerStarted.await())
         existing <- IO.blocking(spillFiles.toSet)
-        failing <- missingSpillTask(input)(ResourceRequest(1, 500)).attempt.start
+        failing <- missingSpillTask(input)(
+          ResourceRequest(1, 500)
+        ).attempt.start
         _ <- deleteNewSpillWhenWritten(existing).timeout(30.seconds)
         _ <- IO(blockerRelease.countDown())
         _ <- blocker.joinWithNever
@@ -170,7 +174,9 @@ tasks.fileservice.storageURI=$storage
     result shouldBe Right((true, Out(3)))
   }
 
-  test("a task output larger than maxInlinePayloadBytes spills and round-trips") {
+  test(
+    "a task output larger than maxInlinePayloadBytes spills and round-trips"
+  ) {
     val tmp = tasks.util.TempFile.createTempFile(".temp")
     tmp.delete
     val storage = tmp.getAbsolutePath
@@ -215,7 +221,9 @@ tasks.fileservice.storageURI=$storage
     second shouldBe Right(BigOut(input.xs))
   }
 
-  test("UntypedResult codec omits spilled=None and decodes an absent spilled as None") {
+  test(
+    "UntypedResult codec omits spilled=None and decodes an absent spilled as None"
+  ) {
     val sf = tasks.fileservice.SharedFileHelper.createForTesting("x")
     val inline = tasks.queue.UntypedResult(
       Set(sf),

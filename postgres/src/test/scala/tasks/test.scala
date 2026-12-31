@@ -192,9 +192,8 @@ class PostgresSuite extends FunSuite with Matchers {
             tx.flatModify(old =>
               old.update(QueueImpl.LauncherJoined(name, None)) -> IO.unit
             ) *> tx.get
-          } *> tx.get.map(state =>
-            state.knownLaunchers.keySet shouldBe names.toSet
-          )
+          } *> tx.get
+            .map(state => state.knownLaunchers.keySet shouldBe names.toSet)
       }
       .unsafeRunSync()
   }

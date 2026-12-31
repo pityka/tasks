@@ -112,11 +112,16 @@ final class DelayingMultipartS3 extends S3AsyncClient {
       request.multipartUpload().parts().asScala.map(_.partNumber().toInt).toList
     if (numbers != numbers.sorted)
       CompletableFuture.failedFuture(
-        S3Exception.builder().statusCode(400).message("InvalidPartOrder").build()
+        S3Exception
+          .builder()
+          .statusCode(400)
+          .message("InvalidPartOrder")
+          .build()
       )
     else {
       val parts = uploads.get(request.uploadId())
-      val assembled = numbers.toArray.flatMap(n => parts.get(Integer.valueOf(n)))
+      val assembled =
+        numbers.toArray.flatMap(n => parts.get(Integer.valueOf(n)))
       objects.put(uploadKeys.get(request.uploadId()), assembled)
       CompletableFuture.completedFuture(
         CompleteMultipartUploadResponse.builder().eTag("\"final\"").build()
@@ -160,7 +165,9 @@ class S3UnorderedTransferTest extends AnyFunSuite {
 
   private def isOutOfOrder(order: List[Long]): Boolean = order != order.sorted
 
-  test("uploadFileMultipart assembles parts in order despite unordered completion") {
+  test(
+    "uploadFileMultipart assembles parts in order despite unordered completion"
+  ) {
     val fake = new DelayingMultipartS3
     val s3 = new S3(fake, None)
     val input = payload(40 * mb + 12345)

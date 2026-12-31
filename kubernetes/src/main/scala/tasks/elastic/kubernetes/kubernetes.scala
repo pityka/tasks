@@ -208,7 +208,8 @@ class K8SCreateNode(
                         ),
                         EnvVar(
                           name = k8sConfig.ramLimitEnvVar,
-                          value = Some((userRamRequest.toLong * 1000000L).toString)
+                          value =
+                            Some((userRamRequest.toLong * 1000000L).toString)
                         ),
                         EnvVar(
                           name = k8sConfig.scratchLimitEnvVar,

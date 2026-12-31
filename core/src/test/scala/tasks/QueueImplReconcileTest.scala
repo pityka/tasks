@@ -116,7 +116,9 @@ class QueueImplReconcileTestSuite extends FunSuite with Matchers {
       )
     )
 
-  test("a proxy added after the result was delivered waits for a running copy") {
+  test(
+    "a proxy added after the result was delivered waits for a running copy"
+  ) {
     val updated = deliveredWithRunningCopy.update(
       QueueImpl.ProxyAddedToScheduledMessage(sch, List(lateProxy))
     )
@@ -135,7 +137,9 @@ class QueueImplReconcileTestSuite extends FunSuite with Matchers {
     updated.queuedTasks shouldBe empty
   }
 
-  test("a proxy added before the result is delivered joins the waiting proxies") {
+  test(
+    "a proxy added before the result is delivered joins the waiting proxies"
+  ) {
     val updated = scheduledState(None).update(
       QueueImpl.ProxyAddedToScheduledMessage(sch, List(lateProxy))
     )

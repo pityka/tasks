@@ -119,7 +119,10 @@ class DynamoRobustnessTest extends FunSuite with Matchers {
       }
       .unsafeRunSync()
 
-    client.currentItem(DynamoQueueState.CountersPartitionKey, counterKey) shouldBe None
+    client.currentItem(
+      DynamoQueueState.CountersPartitionKey,
+      counterKey
+    ) shouldBe None
     transaction.use(_.get).unsafeRunSync().counters shouldBe empty
   }
 

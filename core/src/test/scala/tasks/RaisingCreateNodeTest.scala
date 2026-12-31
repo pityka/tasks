@@ -9,7 +9,13 @@ import cats.effect.ExitCode
 
 import org.ekrich.config.ConfigFactory
 
-import tasks.{Task, withTaskSystem, TestHelpers, codeVersionFromTasksConfig, tasksConfig}
+import tasks.{
+  Task,
+  withTaskSystem,
+  TestHelpers,
+  codeVersionFromTasksConfig,
+  tasksConfig
+}
 import tasks.jsonitersupport._
 import tasks.elastic._
 import tasks.shared._
@@ -28,8 +34,9 @@ object RaisingCreateNodeTest extends TestHelpers {
   class RaisingCreateNode(counter: Ref[IO, Int]) extends CreateNode {
     def requestOneNewJobFromJobScheduler(
         requestSize: ResourceRequest
-    )(implicit config: TasksConfig)
-        : IO[Either[String, (PendingJobId, ResourceAvailable)]] =
+    )(implicit
+        config: TasksConfig
+    ): IO[Either[String, (PendingJobId, ResourceAvailable)]] =
       counter.update(_ + 1) *>
         IO.raiseError(new RuntimeException("node request raised"))
   }
@@ -53,7 +60,8 @@ object RaisingCreateNodeTest extends TestHelpers {
   }
 
   object FixedGetNodeName extends GetNodeName {
-    def getNodeName(config: TasksConfig) = IO.pure(RunningJobId(config.nodeName))
+    def getNodeName(config: TasksConfig) =
+      IO.pure(RunningJobId(config.nodeName))
   }
 
   def elasticSupport(
@@ -96,7 +104,8 @@ object RaisingCreateNodeTest extends TestHelpers {
         val submit = IO
           .parTraverseN(n)((1 to n).toList) { i =>
             sleepingTask(Input(i))(
-              tasks.ResourceRequest(cpu = (1, 1), memory = 1, scratch = 0, gpu = 0)
+              tasks
+                .ResourceRequest(cpu = (1, 1), memory = 1, scratch = 0, gpu = 0)
             ).attempt.void
           }
           .start
