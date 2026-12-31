@@ -382,13 +382,11 @@ private[tasks] class Task(
       case None => IO.pure(input.b64)
     }
 
-    resolvedInput.flatMap { b64InputData =>
-      handleCompletion(
-        executeTaskProgram(b64InputData),
-        startTimeStamp = java.time.Instant.now,
-        noCache = input.noCache
-      )
-    }
+    handleCompletion(
+      resolvedInput.flatMap(executeTaskProgram),
+      startTimeStamp = java.time.Instant.now,
+      noCache = input.noCache
+    )
 
   }
 
