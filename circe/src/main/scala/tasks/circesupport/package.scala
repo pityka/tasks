@@ -17,7 +17,10 @@ package object circesupport {
     new Deserializer[A] {
 
       def apply(b: Array[Byte]) =
-        io.circe.parser.decode[A](new String(b)).left.map(_.toString)
+        io.circe.parser
+          .decode[A](new String(b, java.nio.charset.StandardCharsets.UTF_8))
+          .left
+          .map(_.toString)
     }
 
   implicit val decoder4: Decoder[Uri] = deriveDecoder[Uri]
